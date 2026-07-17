@@ -40,3 +40,40 @@ img { max-width: 100%; height: auto; }
 }
 .anki-audio-button:hover { background: #3a7bc0; }
 body.nightMode .anki-audio-button { background: #5c8fc7; }
+
+/* Type-in-the-answer ({{type:...}}), classes shared with Anki's reviewer */
+.anki-type-input {
+  display: block;
+  width: min(420px, 92%);
+  margin: 14px auto 6px;
+  padding: 9px 12px;
+  font-size: 16px;
+  font-family: inherit;
+  color: inherit;
+  background: rgba(0, 0, 0, 0.04);
+  border: 1px solid rgba(0, 0, 0, 0.25);
+  border-radius: 6px;
+  box-sizing: border-box;
+}
+body.nightMode .anki-type-input {
+  background: rgba(255, 255, 255, 0.07);
+  border-color: rgba(255, 255, 255, 0.3);
+}
+.anki-type-input:focus { outline: none; border-color: #2196F3; }
+.anki-type-diff { text-align: center; margin: 10px 0; }
+.anki-typeans {
+  display: inline-block;
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  font-size: 15px;
+  padding: 2px 4px;
+  border-radius: 4px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.anki-typeans-arrow { opacity: 0.5; }
+.typeGood   { background: #ade0a6; color: #1c3018; border-radius: 2px; }
+.typeBad    { background: #f2b7b3; color: #3d100d; border-radius: 2px; text-decoration: line-through; }
+.typeMissed { background: #e0e0e0; color: #333; border-radius: 2px; }
+body.nightMode .typeGood   { background: #2e5b28; color: #d9f0d4; }
+body.nightMode .typeBad    { background: #6b2521; color: #f6d9d7; }
+body.nightMode .typeMissed { background: #4a4a4a; color: #e6e6e6; }

@@ -31,7 +31,10 @@
     let side = 'question';
     let sandboxFrame = null;
     let sandboxNonce = null;
-    let lastAudioFiles = [];
+    let autoplayFiles = [];
+    let replayFiles = [];
+    let typedAnswer = '';          // {{type:...}} input, carried question → answer
+    let oneByOneCloze = false;     // AnKing one-by-one setting, re-read per card
     // Per-review-session template storage (cleared with this frame's lifetime).
     let storageSnapshot = { local: {}, session: {} };
     let refreshSeq = 0;
@@ -71,43 +74,59 @@
                     '*',
                 );
             } else if (msg.t === 'rendered') {
-                lastAudioFiles = msg.audioFiles || [];
-                audioBtn.hidden = lastAudioFiles.length === 0;
-                if (lastAudioFiles.length && currentCard) {
+                autoplayFiles = msg.autoplayFiles || [];
+                replayFiles = msg.replayFiles || [];
+                audioBtn.hidden = replayFiles.length === 0;
+                if (autoplayFiles.length && currentCard) {
                     chrome.runtime.sendMessage({
                         type: 'AUTOPLAY_CARD_AUDIO',
                         cardId: currentCard.cardId,
                         side,
-                        filenames: lastAudioFiles,
+                        filenames: autoplayFiles,
                     });
                 }
             } else if (msg.t === 'audio') {
                 chrome.runtime.sendMessage({ type: 'PLAY_AUDIO_IN_BACKGROUND', filename: msg.filename });
             } else if (msg.t === 'storage-sync') {
                 storageSnapshot = msg.data || storageSnapshot;
+            } else if (msg.t === 'type-input') {
+                typedAnswer = String(msg.value ?? '');
+            } else if (msg.t === 'type-enter') {
+                showAnswer();
+            } else if (msg.t === 'key') {
+                handleKey(msg);
             }
             return;
         }
 
-        // Content script → shell pokes (page context — hints only, no data).
+        // Content script → shell pokes (page context — hints only, no data;
+        // key pokes carry only the key identity, and handleKey re-validates
+        // everything against pulled state before acting).
         const poke = event.data;
         if (!poke || poke.__ankiV2 !== true) return;
         if (poke.event === 'refresh') refresh();
         else if (poke.event === 'no-cards') showDone(poke.deck);
+        else if (poke.event === 'key') handleKey(poke);
     });
 
     function renderSide(newSide) {
         side = newSide;
         setStatus('');
+        closeFieldEditor();
         mountSandbox({
             side,
-            html: side === 'question' ? currentCard.question : currentCard.answer,
+            question: currentCard.question || '',
+            answer: currentCard.answer || '',
             css: currentCard.css || '',
             ord: currentCard.ord,
+            fields: currentCard.fields || {},
+            typedAnswer,
             imageDataUrls: currentCard.imageDataUrls || {},
             audio: currentCard.audio || [],
             storage: storageSnapshot,
             theme: { dark },
+            mode,
+            oneByOne: oneByOneCloze,
         });
         controls.hidden = false;
         showAnswerBtn.hidden = side !== 'question';
@@ -129,6 +148,8 @@
         if (!currentCard || side !== 'answer') return;
         const answered = currentCard.cardId;
         currentCard = null;
+        typedAnswer = '';
+        closeFieldEditor();
         destroySandbox();
         controls.hidden = true;
         setStatus('…');
@@ -179,6 +200,11 @@
             return;
         }
         currentCard = card;
+        typedAnswer = '';
+        try {
+            ({ oneByOneCloze = false } =
+                await chrome.storage.local.get('oneByOneCloze'));
+        } catch (_) { oneByOneCloze = false; }
         $('deck-name').textContent = card.deckName || '';
         renderSide('question');
     }
@@ -191,8 +217,8 @@
     });
     undoBtn.addEventListener('click', () => chrome.runtime.sendMessage({ type: 'UNDO_ANSWER' }));
     audioBtn.addEventListener('click', () => {
-        if (lastAudioFiles.length) {
-            chrome.runtime.sendMessage({ type: 'PLAY_AUDIO_LIST', filenames: lastAudioFiles });
+        if (replayFiles.length) {
+            chrome.runtime.sendMessage({ type: 'PLAY_AUDIO_LIST', filenames: replayFiles });
         }
     });
     unlockBtn.addEventListener('click', () => {
@@ -213,28 +239,122 @@
         }
     });
 
-    document.addEventListener('keydown', (e) => {
-        if (e.ctrlKey || e.metaKey) {
-            if ((e.key === 'z' || e.key === 'Z') && !e.shiftKey && !e.altKey) {
-                e.preventDefault();
+    // ---- Shared key router ----
+    // Fed from three places: this document's keydown (overlay focused), the
+    // sandbox's relay (card focused), and content-script pokes (page focused,
+    // passive mode). Whichever context has focus, the shortcuts behave the
+    // same — and one-by-one keys route DOWN into the sandbox.
+    function handleKey(k) {
+        const key = k.key || '';
+        const lower = key.toLowerCase();
+        if ((k.ctrlKey || k.metaKey)) {
+            if (lower === 'z' && !k.shiftKey && !k.altKey) {
                 chrome.runtime.sendMessage({ type: 'UNDO_ANSWER' });
             }
             return;
         }
-        if (e.target && /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
-        const k = e.key;
-        if (k === ' ' || k === 'Enter') {
-            e.preventDefault();
+        if (!currentCard || fieldEditorOpen()) return;
+        if (key === ' ' || key === 'Enter') {
             if (side === 'question') showAnswer();
             else answer(3);
-        } else if (['1', '2', '3', '4'].includes(k) && side === 'answer') {
-            e.preventDefault();
-            answer(parseInt(k, 10));
-        } else if (k.toLowerCase() === 'r' && lastAudioFiles.length) {
-            e.preventDefault();
-            chrome.runtime.sendMessage({ type: 'PLAY_AUDIO_LIST', filenames: lastAudioFiles });
+        } else if (['1', '2', '3', '4'].includes(key) && side === 'answer') {
+            answer(parseInt(key, 10));
+        } else if (lower === 'r') {
+            if (replayFiles.length) {
+                chrome.runtime.sendMessage({ type: 'PLAY_AUDIO_LIST', filenames: replayFiles });
+            }
+        } else if (lower === 'e') {
+            openFieldEditor();
+        } else if (lower === 'n' || key === ',') {
+            // One-by-one reveal keys live in the sandbox document.
+            if (sandboxFrame?.contentWindow) {
+                sandboxFrame.contentWindow.postMessage(
+                    { __ankiOverlay: true, nonce: sandboxNonce, t: 'key', key, shiftKey: !!k.shiftKey },
+                    '*',
+                );
+            }
         }
+    }
+
+    document.addEventListener('keydown', (e) => {
+        if (e.target && /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
+        const lower = (e.key || '').toLowerCase();
+        const handled =
+            ((e.ctrlKey || e.metaKey) && lower === 'z') ||
+            (!e.ctrlKey && !e.metaKey &&
+                (e.key === ' ' || e.key === 'Enter' || ['1', '2', '3', '4'].includes(e.key) ||
+                 ['r', 'e', 'n'].includes(lower) || e.key === ','));
+        if (!handled) return;
+        e.preventDefault();
+        handleKey({ key: e.key, ctrlKey: e.ctrlKey, metaKey: e.metaKey, shiftKey: e.shiftKey, altKey: e.altKey });
     });
+
+    // ---- In-session field editor (ported from legacy content.js) ----
+    // Lives in THIS frame (extension origin): raw field textareas over the
+    // card area; Save writes through UPDATE_NOTE_FIELDS and the background's
+    // re-fetch replaces the card, closing the editor via renderSide.
+    function fieldEditorOpen() {
+        return !!document.getElementById('anki-field-editor');
+    }
+    function closeFieldEditor() {
+        document.getElementById('anki-field-editor')?.remove();
+    }
+    function openFieldEditor() {
+        if (!currentCard?.noteId || fieldEditorOpen()) return;
+        const names = Object.keys(currentCard.fields || {}).sort(
+            (a, b) => (currentCard.fields[a]?.order || 0) - (currentCard.fields[b]?.order || 0));
+        if (!names.length) return;
+
+        const panel = document.createElement('div');
+        panel.id = 'anki-field-editor';
+        const esc = s => s.replace(/[&<>"']/g, c => ({
+            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+        }[c]));
+        panel.innerHTML = `
+            <div class="afe-inner">
+                <div class="afe-title">Edit note fields
+                    <span class="afe-hint">(raw field content — saved straight into Anki)</span>
+                </div>
+                ${names.map(n => `
+                    <label class="afe-label">${esc(n)}</label>
+                    <textarea class="afe-field" data-field="${esc(n)}" rows="3"></textarea>
+                `).join('')}
+                <div class="afe-actions">
+                    <button id="afe-cancel">Cancel</button>
+                    <button id="afe-save">Save to Anki</button>
+                </div>
+                <div id="afe-status"></div>
+            </div>`;
+        cardArea.appendChild(panel);
+
+        // Fill via .value so field HTML can't escape the textarea.
+        const areas = panel.querySelectorAll('.afe-field');
+        areas.forEach(a => { a.value = currentCard.fields[a.dataset.field]?.value ?? ''; });
+
+        panel.querySelector('#afe-cancel').addEventListener('click', () => panel.remove());
+        panel.querySelector('#afe-save').addEventListener('click', () => {
+            const fields = {};
+            areas.forEach(a => { fields[a.dataset.field] = a.value; });
+            const status = panel.querySelector('#afe-status');
+            status.textContent = 'Saving…';
+            chrome.runtime.sendMessage(
+                { type: 'UPDATE_NOTE_FIELDS', noteId: currentCard.noteId, fields },
+                (resp) => {
+                    if (chrome.runtime.lastError || !resp?.ok) {
+                        status.textContent = 'Save failed — is Anki open?';
+                        return;
+                    }
+                    status.textContent = 'Saved ✓';
+                    // Background re-fetched the note; pull the updated card.
+                    currentCard = null;
+                    refresh();
+                },
+            );
+        });
+
+        const first = panel.querySelector('.afe-field');
+        if (first) setTimeout(() => { try { first.focus(); } catch (_) {} }, 50);
+    }
 
     // Keep pulling truth when the tab becomes visible again (poke may have
     // landed while we were throttled).

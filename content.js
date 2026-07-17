@@ -2033,7 +2033,7 @@
         document.addEventListener('play', enforceMediaPause, true);
     }
     function enforceMediaPause(e) {
-        if (!isLockdownActive) return;
+        if (!isLockdownActive && v2Mode !== 'lockdown') return;
         const el = e.target;
         if (!el || (el.tagName !== 'VIDEO' && el.tagName !== 'AUDIO')) return;
         // Leave our own overlay's (shadow-DOM) media alone.
@@ -2330,9 +2330,15 @@ function handleSpacebarShortcut(e) {
             case 'ENABLE_LOCKDOWN':
                 v2Mount('lockdown');
                 v2Poke({ event: 'refresh' });
+                // Same rule as legacy: background media must not play (or be
+                // spacebar-toggled) behind the session overlay.
+                pauseBackgroundMedia();
                 break;
             case 'DISABLE_LOCKDOWN':
-                if (v2Mode === 'lockdown') v2Unmount();
+                if (v2Mode === 'lockdown') {
+                    v2Unmount();
+                    releaseBackgroundMedia();
+                }
                 break;
             case 'NO_CARDS_FOUND':
                 if (v2Frame) {
@@ -2349,6 +2355,30 @@ function handleSpacebarShortcut(e) {
                 break;
         }
     }
+    // Passive-mode keyboard: when the page (not our iframe) has focus, keys
+    // never reach the overlay — forward the shortcut set as data-free pokes.
+    // Capture phase for the same reason as the legacy undo listener: page
+    // handlers (YouTube etc.) must not swallow the shortcut first. When focus
+    // is INSIDE the overlay/sandbox, this listener never fires (separate
+    // document), so there is no double-handling.
+    document.addEventListener('keydown', (e) => {
+        if (!useV2 || !v2Frame) return;
+        if (isEditableTarget(eventTarget(e))) return;
+        const lower = (e.key || '').toLowerCase();
+        const forward =
+            ((e.ctrlKey || e.metaKey) && lower === 'z' && !e.shiftKey && !e.altKey) ||
+            (!e.ctrlKey && !e.metaKey && !e.altKey &&
+                (e.key === ' ' || e.key === 'Enter' || ['1', '2', '3', '4'].includes(e.key) ||
+                 ['r', 'e', 'n'].includes(lower) || e.key === ','));
+        if (!forward) return;
+        e.preventDefault();
+        e.stopPropagation();
+        v2Poke({
+            event: 'key',
+            key: e.key,
+            ctrlKey: e.ctrlKey, metaKey: e.metaKey, shiftKey: e.shiftKey, altKey: e.altKey,
+        });
+    }, true);
     // =================== end RENDERER V2 block ===================
 
     // Initial log to confirm content script injection

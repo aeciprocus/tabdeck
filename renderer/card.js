@@ -8,11 +8,19 @@
 // pattern) behaves identically. Cross-side state comes from the storage shim,
 // hydrated BEFORE card HTML is injected.
 //
+// The rendering pipeline is a faithful port of the proven legacy content.js
+// renderer (anki-mathjax conversion, DIRECT card.audio[index] marker mapping,
+// type-in diff, AnKing one-by-one) — behavior verified against real decks
+// there; don't "improve" it without re-verifying.
+//
 // Message protocol (all messages carry the nonce from location.hash):
-//   OUT → parent: ready / rendered {audioFiles} / audio {filename} /
-//                 storage-sync {data}
-//   IN  ← parent (event.source === window.parent only): render {payload}
-//   payload = { side, html, css, ord, imageDataUrls, audio, storage, theme }
+//   OUT → parent: ready / rendered {autoplayFiles, replayFiles} /
+//                 audio {filename} / storage-sync {data} /
+//                 type-input {value} / type-enter / key {key, mods}
+//   IN  ← parent (event.source === window.parent only):
+//                 render {payload} / key {key, mods}
+//   payload = { side, question, answer, css, ord, fields, typedAnswer,
+//               imageDataUrls, audio, storage, theme, mode, oneByOne }
 
 (() => {
     'use strict';
@@ -27,8 +35,6 @@
     // ---- Anki environment stubs ----
     // pycmd/bridgeCommand are the desktop app's Python IPC bridge; there is
     // nothing on the other end in a browser (AnkiWeb has the same limitation).
-    // Stubbed so template JS that calls them degrades to a no-op instead of
-    // throwing.
     window.pycmd = () => false;
     window.bridgeCommand = () => false;
 
@@ -71,11 +77,378 @@
         }
     }
 
-    // ---- Rendering pipeline ----
-
-    function basename(p) {
-        try { return decodeURIComponent(p).split('/').pop(); } catch (_) { return p.split('/').pop(); }
+    // ---- Helpers ----
+    function escapeHTML(s) {
+        return String(s).replace(/[&<>"']/g, c => ({
+            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+        }[c]));
     }
+
+    function isEditableTarget(t) {
+        return !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' ||
+            t.tagName === 'SELECT' || t.isContentEditable === true);
+    }
+
+    // ---- String-stage transforms (ported from legacy processCardMedia) ----
+
+    // Convert <anki-mathjax> custom elements to LaTeX delimiters so the KaTeX
+    // text-node walker picks them up downstream. Anki uses `block="true"` for
+    // display math; default is inline.
+    function convertAnkiMathjax(html) {
+        return html.replace(
+            /<anki-mathjax\b([^>]*)>([\s\S]*?)<\/anki-mathjax>/gi,
+            (_m, attrs, inner) => {
+                const isBlock = /\bblock\s*=\s*["']?\s*true\s*["']?/i.test(attrs);
+                const tex = inner.replace(/<[^>]+>/g, '').replace(/&amp;/g, '&')
+                                 .replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+                return isBlock ? `\\[${tex}\\]` : `\\(${tex}\\)`;
+            }
+        );
+    }
+
+    // [anki:play:q|a:N] markers and legacy [sound:...] → play buttons.
+    // VERIFIED behavior: both q and a markers index DIRECTLY into card.audio
+    // (built by the background from the note's fields in field order).
+    function replaceAudioMarkers(html, audio) {
+        let out = html.replace(/\[anki:play:([qa]):(\d+)\]/g, (match, _side, indexStr) => {
+            const filename = audio?.[parseInt(indexStr, 10)]?.filename;
+            if (filename) {
+                return `<button class="anki-audio-button" data-audio-src="${escapeHTML(filename)}">&#9654;</button>`;
+            }
+            return '';
+        });
+        out = out.replace(/\[sound:(.+?)\]/g, (_match, filename) => {
+            let decoded = filename;
+            try { decoded = decodeURIComponent(filename); } catch (_) {}
+            return `<button class="anki-audio-button" data-audio-src="${escapeHTML(decoded)}">&#9654;</button>`;
+        });
+        return out;
+    }
+
+    // ---- {{type:...}} (type-in-the-answer), ported from legacy ------------
+    // Outside Anki's own reviewer a {{type:Field}} template renders as the
+    // literal marker "[[type:Field]]". Swap it for a real input on the
+    // question side; render Anki's green/red character diff on the answer.
+    const TYPE_MARKER_RE = /\[\[type:([^\]]+)\]\]/;
+
+    function stripFieldToPlainText(html) {
+        const s = String(html || '').replace(/\[sound:[^\]]+\]/g, ' ');
+        const div = document.createElement('div');
+        div.innerHTML = s;
+        return (div.textContent || '')
+            .replace(/ /g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+    }
+
+    function clozeExpectedAnswer(fieldValue, ord) {
+        const answers = [];
+        const re = /\{\{c(\d+)::([\s\S]*?)\}\}/g;
+        let m;
+        while ((m = re.exec(String(fieldValue || ''))) !== null) {
+            if (parseInt(m[1], 10) === (ord + 1)) answers.push(m[2].split('::')[0]);
+        }
+        return answers.map(stripFieldToPlainText).filter(Boolean).join(', ');
+    }
+
+    function prepareTypeIn(payload, qHtml, aHtml) {
+        const state = { active: false, expected: '' };
+        const stripAll = (h) => h.replace(new RegExp(TYPE_MARKER_RE.source, 'g'), '');
+
+        const m = qHtml.match(TYPE_MARKER_RE);
+        if (!m) return { question: stripAll(qHtml), answer: stripAll(aHtml), state };
+
+        let spec = m[1];
+        let isCloze = false;
+        if (spec.startsWith('cloze:')) { isCloze = true; spec = spec.slice('cloze:'.length); }
+        if (spec.startsWith('nc:')) spec = spec.slice('nc:'.length);
+
+        const fieldVal = payload.fields?.[spec]?.value;
+        state.expected = isCloze
+            ? clozeExpectedAnswer(fieldVal, payload.ord || 0)
+            : stripFieldToPlainText(fieldVal);
+        state.active = true;
+
+        const inputHtml =
+            '<input type="text" id="anki-type-input" class="anki-type-input" ' +
+            'autocomplete="off" autocapitalize="off" spellcheck="false" ' +
+            'placeholder="Type the answer, then Enter">';
+        const question = stripAll(qHtml.replace(TYPE_MARKER_RE, inputHtml));
+        const answer = stripAll(aHtml.replace(
+            TYPE_MARKER_RE, '<div id="anki-type-diff" class="anki-type-diff"></div>'));
+        return { question, answer, state };
+    }
+
+    // Character-level LCS diff between typed and expected ([op, char] pairs;
+    // null when pathologically long).
+    function diffChars(a, b) {
+        const n = a.length, mLen = b.length;
+        if (n * mLen > 250000) return null;
+        const dp = Array.from({ length: n + 1 }, () => new Uint16Array(mLen + 1));
+        for (let i = n - 1; i >= 0; i--) {
+            for (let j = mLen - 1; j >= 0; j--) {
+                dp[i][j] = a[i] === b[j]
+                    ? dp[i + 1][j + 1] + 1
+                    : Math.max(dp[i + 1][j], dp[i][j + 1]);
+            }
+        }
+        const ops = [];
+        let i = 0, j = 0;
+        while (i < n && j < mLen) {
+            if (a[i] === b[j]) { ops.push(['eq', a[i]]); i++; j++; }
+            else if (dp[i + 1][j] >= dp[i][j + 1]) { ops.push(['del', a[i]]); i++; }
+            else { ops.push(['ins', b[j]]); j++; }
+        }
+        while (i < n) ops.push(['del', a[i++]]);
+        while (j < mLen) ops.push(['ins', b[j++]]);
+        return ops;
+    }
+
+    function renderTypeDiff(typedRaw, expectedRaw) {
+        const norm = (s) => String(s || '').normalize('NFC').trim();
+        const typed = norm(typedRaw);
+        const expected = norm(expectedRaw);
+        if (!expected) return '';
+
+        if (typed === expected) {
+            return `<code class="anki-typeans"><span class="typeGood">${escapeHTML(typed)}</span></code>`;
+        }
+
+        const span = (cls, text) => text ? `<span class="${cls}">${escapeHTML(text)}</span>` : '';
+        let typedLine = '';
+        let expectedLine = '';
+        const ops = diffChars(typed, expected);
+        if (!ops) {
+            typedLine = span('typeBad', typed || '(nothing typed)');
+            expectedLine = span('typeMissed', expected);
+        } else {
+            // Coalesce runs so we emit one span per run, not one per character.
+            let tBuf = '', tCls = '', eBuf = '', eCls = '';
+            const flushT = () => { typedLine += span(tCls, tBuf); tBuf = ''; };
+            const flushE = () => { expectedLine += span(eCls, eBuf); eBuf = ''; };
+            for (const [op, ch] of ops) {
+                if (op === 'eq' || op === 'del') {
+                    const cls = op === 'eq' ? 'typeGood' : 'typeBad';
+                    if (cls !== tCls) { flushT(); tCls = cls; }
+                    tBuf += ch;
+                }
+                if (op === 'eq' || op === 'ins') {
+                    const cls = op === 'eq' ? 'typeGood' : 'typeMissed';
+                    if (cls !== eCls) { flushE(); eCls = cls; }
+                    eBuf += ch;
+                }
+            }
+            flushT(); flushE();
+            if (!typed) typedLine = span('typeBad', '(nothing typed)');
+        }
+        return `<code class="anki-typeans">${typedLine}</code>` +
+               '<br><span class="anki-typeans-arrow">⇩</span><br>' +
+               `<code class="anki-typeans">${expectedLine}</code>`;
+    }
+
+    // ---- AnKing Cloze "One by One" (faithful port of the legacy port) ----
+    // Wraps each `.cloze` inside #anki-answer into a clickable replacer +
+    // hidden content; N / Shift+N / `,` / click / Alt+click reveal.
+    function setupAnkingOneByOne(opts = {}) {
+        const hider = opts.hider || (() => '👑');
+        const SEP = "<span class='ank-1by1-sep'> </span>";
+
+        const answerEl = document.getElementById('anki-answer');
+        if (!answerEl) return { dispose: () => {} };
+
+        const hints = [];
+        const questionEl = document.getElementById('anki-question');
+        if (questionEl) {
+            questionEl.querySelectorAll('.cloze').forEach(c => {
+                const inner = c.innerHTML.trim();
+                hints.push((inner === '' || inner === '[...]') ? '' : inner);
+            });
+        }
+
+        if (!document.getElementById('anking-1by1-style')) {
+            const s = document.createElement('style');
+            s.id = 'anking-1by1-style';
+            s.textContent = `
+                .cloze.one-by-one { cursor: pointer; }
+                .cloze-replacer { cursor: pointer; }
+                .cloze-replacer:hover { opacity: 0.75; }
+                .cloze-hidden { display: none; }
+                .cloze-replacer .ank-1by1-sep { display: none; }
+                #extra.ank-1by1-hidden { display: none; }
+                .cloze.one-by-one {
+                    background: rgba(255, 193, 7, 0.18);
+                    border-radius: 3px;
+                    padding: 0 2px;
+                }
+                .cloze-replacer.cloze-hint { font-style: italic; opacity: 0.85; }
+            `;
+            document.head.appendChild(s);
+        }
+
+        const clozeElOf = (n) => {
+            while (n && !n.classList?.contains('cloze')) n = n.parentElement;
+            return n;
+        };
+
+        const maybeRevealExtra = () => {
+            if (answerEl.querySelectorAll('.cloze-hidden').length === 0) {
+                const extra = document.getElementById('extra');
+                if (extra) extra.classList.remove('ank-1by1-hidden');
+            }
+        };
+
+        const revealCloze = (cloze) => {
+            const r = cloze.getElementsByClassName('cloze-replacer')[0];
+            const h = cloze.getElementsByClassName('cloze-hidden')[0];
+            if (!r || !h) return;
+            cloze.removeChild(r);
+            cloze.removeChild(h);
+            while (h.firstChild) cloze.appendChild(h.firstChild);
+            maybeRevealExtra();
+        };
+
+        const setRangeEndBefore = (range, node, regex) => {
+            if (node.nodeType === Node.TEXT_NODE) {
+                const m = node.textContent.match(regex);
+                if (m) {
+                    if (m.index === 0) {
+                        let cur = node;
+                        while (cur && !cur.previousSibling) cur = cur.parentElement;
+                        if (!cur) return false;
+                        range.setEndBefore(cur);
+                    } else {
+                        range.setEnd(node, m.index);
+                    }
+                    return true;
+                }
+                return false;
+            }
+            if (node.tagName === 'IMG' || node.tagName === 'MJX-CONTAINER') {
+                range.setEndBefore(node);
+                return true;
+            }
+            for (const child of node.childNodes) {
+                if (setRangeEndBefore(range, child, regex)) return true;
+            }
+            return false;
+        };
+
+        const revealClozeWord = (cloze) => {
+            const r = cloze.getElementsByClassName('cloze-replacer')[0];
+            const h = cloze.getElementsByClassName('cloze-hidden')[0];
+            if (!r || !h) return;
+
+            // Extract leading whitespace
+            let range = document.createRange();
+            range.setStart(h, 0);
+            if (!setRangeEndBefore(range, h, /\S/)) range.setEnd(h, h.childNodes.length);
+            cloze.insertBefore(range.extractContents(), r);
+
+            // Extract first word
+            range = document.createRange();
+            range.setStart(h, 0);
+            const more = setRangeEndBefore(range, h, /\s/);
+            if (!more) range.setEnd(h, h.childNodes.length);
+            cloze.insertBefore(range.extractContents(), r);
+
+            if (!more) {
+                cloze.removeChild(r);
+                cloze.removeChild(h);
+                maybeRevealExtra();
+                return;
+            }
+            r.innerHTML = hider(h) + SEP;
+            r.classList.remove('cloze-hint');
+        };
+
+        const onClozeClick = (ev) => {
+            const cloze = clozeElOf(ev.currentTarget);
+            if (!cloze) return;
+            if (!ev.altKey) revealCloze(cloze);
+            else revealClozeWord(cloze);
+            ev.stopPropagation();
+            ev.preventDefault();
+        };
+
+        const wrapped = [];
+
+        const hideAllCloze = (initial) => {
+            const clozes = answerEl.querySelectorAll('.cloze');
+            let i = 0;
+            clozes.forEach(cloze => {
+                if (cloze.getElementsByClassName('cloze-hidden')[0]) revealCloze(cloze);
+                if (cloze.offsetWidth === 0) return;
+
+                const r = document.createElement('span');
+                const h = document.createElement('span');
+                r.classList.add('cloze-replacer');
+                h.classList.add('cloze-hidden');
+                while (cloze.firstChild) h.appendChild(cloze.firstChild);
+                cloze.appendChild(r);
+                cloze.appendChild(h);
+
+                if (hints[i]) {
+                    r.classList.add('cloze-hint');
+                    r.innerHTML = hints[i] + SEP;
+                } else {
+                    r.innerHTML = hider(h) + SEP;
+                }
+                i++;
+
+                if (initial) {
+                    cloze.addEventListener('click', onClozeClick);
+                    cloze.addEventListener('touchend', onClozeClick);
+                    cloze.classList.add('one-by-one');
+                    wrapped.push(cloze);
+                }
+            });
+            const extra = document.getElementById('extra');
+            if (extra) extra.classList.add('ank-1by1-hidden');
+        };
+
+        const revealNext = (mode = 'cloze') => {
+            const next = answerEl.querySelector('.cloze-hidden');
+            if (!next) return;
+            const cloze = clozeElOf(next);
+            if (!cloze) return;
+            if (mode === 'word') revealClozeWord(cloze);
+            else revealCloze(cloze);
+        };
+
+        const toggleAll = () => {
+            const hidden = answerEl.querySelectorAll('.cloze-hidden');
+            if (hidden.length > 0) {
+                hidden.forEach(el => {
+                    const c = clozeElOf(el);
+                    if (c) revealCloze(c);
+                });
+            } else {
+                hideAllCloze(false);
+            }
+        };
+
+        hideAllCloze(true);
+
+        const onKey = (e) => {
+            if (isEditableTarget(e.target)) return;
+            const k = e.key?.toLowerCase();
+            if (k === 'n' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                if (e.shiftKey) revealNext('word');
+                else            revealNext('cloze');
+                e.preventDefault();
+                e.stopPropagation();
+            } else if (e.key === ',' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+                toggleAll();
+                e.preventDefault();
+                e.stopPropagation();
+            }
+        };
+        document.addEventListener('keydown', onKey, true);
+
+        return { revealNext, toggleAll, hideAll: () => hideAllCloze(false), dispose: () => {} };
+    }
+
+    // ---- Misc pipeline stages ----
 
     function rewriteImages(root, imageDataUrls) {
         if (!imageDataUrls) return;
@@ -83,80 +456,15 @@
             const raw = img.getAttribute('src');
             let decoded = raw;
             try { decoded = decodeURIComponent(raw); } catch (_) {}
-            const hit = imageDataUrls[raw] ?? imageDataUrls[decoded] ?? imageDataUrls[basename(raw)];
+            const base = decoded.split('/').pop();
+            const hit = imageDataUrls[raw] ?? imageDataUrls[decoded] ?? imageDataUrls[base];
             if (hit) img.src = hit;
         });
     }
 
-    // Replace [anki:play:q|a:N] markers and raw legacy [sound:...] tags with
-    // play buttons. File resolution follows Anki's numbering: question files
-    // first, then answer files — so q:N → audio[N], a:N → audio[qTotal + N],
-    // where qTotal is the number of distinct q markers in this HTML (the
-    // answer side's HTML contains the question's markers too).
-    const MARKER_RE = /\[anki:play:([qa]):(\d+)\]/g;
-    const SOUND_RE = /\[sound:([^\]]+)\]/g;
-
-    function replaceAudioMarkers(root, audioList, side) {
-        const files = (audioList || []).map(a => a.filename).filter(Boolean);
-        let qTotal = 0;
-        for (const m of root.innerHTML.matchAll(/\[anki:play:q:(\d+)\]/g)) {
-            qTotal = Math.max(qTotal, parseInt(m[1], 10) + 1);
-        }
-
-        const sideFiles = [];
-        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-        const textNodes = [];
-        while (walker.nextNode()) {
-            const n = walker.currentNode;
-            if (MARKER_RE.test(n.nodeValue) || SOUND_RE.test(n.nodeValue)) textNodes.push(n);
-            MARKER_RE.lastIndex = 0; SOUND_RE.lastIndex = 0;
-        }
-
-        for (const node of textNodes) {
-            const frag = document.createDocumentFragment();
-            let rest = node.nodeValue;
-            const tokenRe = /\[anki:play:([qa]):(\d+)\]|\[sound:([^\]]+)\]/g;
-            let last = 0, m;
-            while ((m = tokenRe.exec(rest)) !== null) {
-                frag.appendChild(document.createTextNode(rest.slice(last, m.index)));
-                last = m.index + m[0].length;
-
-                let filename = null;
-                let markerSide = side === 'question' ? 'q' : 'a';
-                if (m[3]) {                       // raw [sound:file]
-                    filename = m[3];
-                } else {                          // [anki:play:s:N]
-                    markerSide = m[1];
-                    const idx = parseInt(m[2], 10);
-                    filename = m[1] === 'q' ? files[idx] : files[qTotal + idx];
-                }
-                if (filename) {
-                    const btn = document.createElement('button');
-                    btn.className = 'anki-audio-button';
-                    btn.textContent = '▶';
-                    btn.title = filename;
-                    btn.addEventListener('click', (e) => {
-                        e.preventDefault();
-                        send({ t: 'audio', filename });
-                    });
-                    frag.appendChild(btn);
-                    // Autoplay set: only this side's NEW audio (Anki replays
-                    // answer-side files only, not the question's again).
-                    const belongsToSide = (side === 'question') ? markerSide === 'q' : markerSide === 'a';
-                    if (belongsToSide && !sideFiles.includes(filename)) sideFiles.push(filename);
-                } else {
-                    frag.appendChild(document.createTextNode(m[0]));
-                }
-            }
-            frag.appendChild(document.createTextNode(rest.slice(last)));
-            node.replaceWith(frag);
-        }
-        return sideFiles;
-    }
-
     // Minimal math pass: Anki's MathJax delimiters \( \) \[ \] plus the legacy
     // [$] [/$] forms, rendered with the bundled KaTeX. throwOnError:false so a
-    // KaTeX-unsupported macro degrades to red source text, not a blank card.
+    // KaTeX-unsupported macro degrades to source text, not a blank card.
     function renderMath(root) {
         if (typeof katex === 'undefined') return;
         const hasDelims = /\\\(|\\\[|\[\$\]|\[\$\$\]/.test(root.innerHTML);
@@ -197,11 +505,31 @@
         });
     }
 
+    function audioFilenamesIn(el) {
+        if (!el) return [];
+        return Array.from(el.querySelectorAll('.anki-audio-button'))
+            .map(b => b.dataset.audioSrc)
+            .filter(Boolean);
+    }
+
+    function attachMediaListeners(root) {
+        root.querySelectorAll('.anki-audio-button').forEach(button => {
+            button.addEventListener('click', (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                const filename = event.currentTarget.dataset.audioSrc;
+                if (filename) send({ t: 'audio', filename });
+            });
+        });
+    }
+
+    // ---- Render ----
+    let payloadRef = null;
+
     function render(payload) {
+        payloadRef = payload;
         installStorageShims(payload.storage);
 
-        // Anki body classes: templates style against .card/.cardN and both
-        // night-mode spellings.
         const ord = Number.isFinite(payload.ord) ? payload.ord : 0;
         document.body.className =
             `card card${ord + 1}` + (payload.theme?.dark ? ' nightMode night_mode' : '');
@@ -213,16 +541,96 @@
             document.head.appendChild(style);
         }
 
+        // String stage (order matters and mirrors legacy): type-in swap →
+        // anki-mathjax → audio markers.
+        const prepared = prepareTypeIn(payload, payload.question || '', payload.answer || '');
+        const qHtml = replaceAudioMarkers(convertAnkiMathjax(prepared.question), payload.audio);
+        const aHtml = replaceAudioMarkers(convertAnkiMathjax(prepared.answer), payload.audio);
+
+        // DOM stage. Both sides are present in the answer document (question
+        // hidden) — one-by-one hint extraction, replay-with-FrontSide-audio,
+        // and the autoplay prefix-skip all depend on that, exactly as legacy.
         const root = document.getElementById('card-root');
-        root.innerHTML = payload.html || '';
+        const isAnswer = payload.side === 'answer';
+        root.innerHTML =
+            `<div id="anki-question"${isAnswer ? ' style="display:none"' : ''}></div>` +
+            (isAnswer ? '<div id="anki-answer"></div>' : '');
+        const qEl = document.getElementById('anki-question');
+        qEl.innerHTML = qHtml;
+        const aEl = document.getElementById('anki-answer');
+        if (aEl) aEl.innerHTML = aHtml;
 
         rewriteImages(root, payload.imageDataUrls);
-        const audioFiles = replaceAudioMarkers(root, payload.audio, payload.side);
         renderMath(root);
-        activateScripts(root);
 
-        send({ t: 'rendered', audioFiles });
+        // Type-in wiring.
+        if (prepared.state.active) {
+            if (!isAnswer) {
+                const input = document.getElementById('anki-type-input');
+                if (input) {
+                    input.addEventListener('input', () => send({ t: 'type-input', value: input.value }));
+                    input.addEventListener('keydown', (e) => {
+                        e.stopPropagation();      // keep shortcuts away from typing
+                        if (e.key === 'Enter') {
+                            e.preventDefault();
+                            send({ t: 'type-enter' });
+                        }
+                    });
+                    if (payload.mode === 'lockdown') {
+                        setTimeout(() => { try { input.focus(); } catch (_) {} }, 80);
+                    }
+                }
+            } else {
+                const diffEl = document.getElementById('anki-type-diff');
+                if (diffEl) diffEl.innerHTML = renderTypeDiff(payload.typedAnswer, prepared.state.expected);
+            }
+        }
+
+        activateScripts(root);
+        attachMediaListeners(root);
+
+        // AnKing one-by-one: answer side only, honoring the per-note opt-out
+        // marker (present but empty) and requiring actual clozes.
+        if (isAnswer && payload.oneByOne && aEl) {
+            const marker = aEl.querySelector('#one-by-one');
+            const optedOut = marker && marker.textContent.trim() === '';
+            if (!optedOut && aEl.querySelector('.cloze')) setupAnkingOneByOne();
+        }
+
+        // Autoplay = this side's NEW audio. The answer usually re-includes the
+        // question's audio via {{FrontSide}} — skip the shared prefix so
+        // flipping only plays what's new, like Anki. Replay (R) = everything
+        // on the visible side.
+        let autoplayFiles, replayFiles;
+        if (!isAnswer) {
+            autoplayFiles = audioFilenamesIn(qEl);
+            replayFiles = autoplayFiles;
+        } else {
+            const q = audioFilenamesIn(qEl);
+            const a = audioFilenamesIn(aEl);
+            let skip = 0;
+            while (skip < q.length && skip < a.length && q[skip] === a[skip]) skip++;
+            autoplayFiles = a.slice(skip);
+            replayFiles = a;
+        }
+        send({ t: 'rendered', autoplayFiles, replayFiles });
     }
+
+    // Keys that belong to the shell (answer flow), relayed up when the user's
+    // focus is inside this document. One-by-one keys (n, ,) are handled
+    // locally by its capture listener and never relayed.
+    document.addEventListener('keydown', (e) => {
+        if (isEditableTarget(e.target)) return;
+        const k = e.key;
+        const relay =
+            ((e.ctrlKey || e.metaKey) && (k === 'z' || k === 'Z') && !e.shiftKey && !e.altKey) ||
+            (!e.ctrlKey && !e.metaKey && !e.altKey &&
+                (k === ' ' || k === 'Enter' || ['1', '2', '3', '4'].includes(k) ||
+                 ['r', 'e'].includes(k.toLowerCase?.() ?? '')));
+        if (!relay) return;
+        e.preventDefault();
+        send({ t: 'key', key: k, ctrlKey: e.ctrlKey, metaKey: e.metaKey, shiftKey: e.shiftKey, altKey: e.altKey });
+    });
 
     // Links would navigate the sandbox frame itself away from the card (no
     // allow-top-navigation/allow-popups). Anki opens the system browser here;
@@ -237,6 +645,16 @@
         const msg = event.data;
         if (!msg || msg.__ankiOverlay !== true || msg.nonce !== nonce) return;
         if (msg.t === 'render') render(msg.payload || {});
+        else if (msg.t === 'key') {
+            // Forwarded from page/overlay for one-by-one when focus is outside
+            // this document.
+            const k = (msg.key || '').toLowerCase();
+            document.dispatchEvent(new KeyboardEvent('keydown', {
+                key: k === ',' ? ',' : msg.key,
+                shiftKey: !!msg.shiftKey,
+                bubbles: true, cancelable: true,
+            }));
+        }
     });
 
     send({ t: 'ready' });

@@ -146,3 +146,36 @@ body.passive #shell {
 .ease[data-ease="2"]:hover { border-color: #f0ad4e; }
 .ease[data-ease="3"]:hover { border-color: #5cb85c; }
 .ease[data-ease="4"]:hover { border-color: #4a90d9; }
+
+/* In-session field editor (covers the card area, above the sandbox iframe) */
+#anki-field-editor {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  background: var(--bg);
+  overflow-y: auto;
+}
+.afe-inner { padding: 20px 22px 26px; }
+.afe-title { font-weight: 600; font-size: 15px; margin-bottom: 4px; }
+.afe-hint { font-weight: 400; font-size: 11px; color: var(--muted); }
+.afe-label {
+  display: block; margin: 12px 0 4px;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.8px;
+  text-transform: uppercase; color: var(--muted);
+}
+.afe-field {
+  width: 100%; box-sizing: border-box; resize: vertical;
+  font: 13px ui-monospace, Menlo, Consolas, monospace;
+  color: var(--fg); background: transparent;
+  border: 1px solid var(--line); border-radius: 6px;
+  padding: 8px 10px;
+}
+.afe-field:focus { outline: none; border-color: var(--accent); }
+.afe-actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 16px; }
+.afe-actions button {
+  padding: 8px 16px; border-radius: 6px; cursor: pointer; font-weight: 600;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+.afe-actions #afe-save { background: var(--accent); border-color: var(--accent); color: #fff; }
+.afe-actions button:hover { filter: brightness(1.08); }
+#afe-status { margin-top: 10px; font-size: 12px; color: var(--muted); text-align: right; }
