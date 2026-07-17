@@ -20,6 +20,9 @@ export const MSG = Object.freeze({
     CANCEL_AUTO_RESUME: 'CANCEL_AUTO_RESUME',
     UNDO_ANSWER: 'UNDO_ANSWER',
     REQUEST_LOCKDOWN_PAUSE: 'REQUEST_LOCKDOWN_PAUSE',
+    // Renderer v2: the overlay frame pulls card + session state itself, so
+    // card data never transits a page-context script (see ARCHITECTURE §1).
+    GET_CURRENT_CARD: 'GET_CURRENT_CARD',
 
     // background → content
     SHOW_CARD: 'SHOW_CARD',

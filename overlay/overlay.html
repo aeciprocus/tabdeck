@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<!-- PRIVILEGED overlay shell (extension origin), embedded in host pages by
+     content.js. Everything the user must be able to trust — answer buttons,
+     intervals, progress, Emergency Unlock — lives here, where neither the
+     host page nor deck content can read, restyle, or click it. Card HTML
+     renders one origin deeper, in the sandboxed renderer iframe. -->
+<link rel="stylesheet" href="overlay.css">
+</head>
+<body>
+  <div id="shell">
+    <header id="bar">
+      <span id="deck-name"></span>
+      <span id="progress" hidden><span id="progress-text"></span></span>
+      <span id="bar-actions">
+        <button id="btn-pause" class="chip" hidden title="Hide for 15 seconds (once per session)">⏸ 15s</button>
+        <button id="btn-unlock" class="chip danger" hidden title="Skip this session — next one costs 2×">Emergency Unlock</button>
+      </span>
+    </header>
+
+    <div id="card-area">
+      <div id="status" class="status">Connecting…</div>
+      <!-- sandbox iframe is created here per card side -->
+    </div>
+
+    <footer id="controls" hidden>
+      <div id="row-secondary">
+        <button id="btn-undo" class="chip" title="Undo last answer (Ctrl+Z)">↶ Undo</button>
+        <button id="btn-audio" class="chip" title="Replay audio (R)" hidden>🔊 Replay</button>
+      </div>
+      <button id="btn-show-answer">Show Answer <kbd>space</kbd></button>
+      <div id="ease-row" hidden>
+        <button class="ease" data-ease="1"><span class="ease-label">Again</span><span class="ease-ivl" id="ivl-1"></span></button>
+        <button class="ease" data-ease="2"><span class="ease-label">Hard</span><span class="ease-ivl" id="ivl-2"></span></button>
+        <button class="ease" data-ease="3"><span class="ease-label">Good</span><span class="ease-ivl" id="ivl-3"></span></button>
+        <button class="ease" data-ease="4"><span class="ease-label">Easy</span><span class="ease-ivl" id="ivl-4"></span></button>
+      </div>
+    </footer>
+  </div>
+  <script src="overlay.js"></script>
+</body>
+</html>

@@ -101,6 +101,24 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         else if (request.type === MSG.UNDO_ANSWER) {
             await undoLastAnswer();
         }
+        else if (request.type === MSG.GET_CURRENT_CARD) {
+            // Authoritative pull for the v2 overlay frame (extension origin).
+            // The overlay never trusts page-context pokes for data — it always
+            // re-reads here.
+            const [{ cardQueue = [] }, session] = await Promise.all([
+                chrome.storage.local.get('cardQueue'), getSession(),
+            ]);
+            sendResponse({
+                card: cardQueue[0] || null,
+                lockdown: {
+                    active: session.lockdownActive,
+                    completed: session.lockdownCardsCompleted || 0,
+                    total: session.lockdownTotalCards || 0,
+                    pauseUsed: session.lockdownPauseUsed,
+                    debt: session.lockdownDebt,
+                },
+            });
+        }
         else if (request.type === MSG.REQUEST_LOCKDOWN_PAUSE) {
             // One-shot per session, enforced here (the content script's local
             // check is just fast-path UI; two tabs racing resolve here).

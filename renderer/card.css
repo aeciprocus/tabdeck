@@ -1,0 +1,42 @@
+/* Base chrome for the sandboxed card document. Deck CSS (injected per-card)
+   deliberately wins over anything here — this is just Anki-ish defaults. */
+html, body {
+  margin: 0;
+  padding: 0;
+}
+body {
+  /* Matches Anki's default .card look; deck CSS overrides freely. */
+  font-family: arial, sans-serif;
+  font-size: 20px;
+  color: #000;
+  background: #fff;
+  text-align: center;
+  padding: 14px 16px 18px;
+  overflow-y: auto;
+  box-sizing: border-box;
+  min-height: 100vh;
+}
+body.nightMode {
+  color: #d7d7d7;
+  background: #2f2f31;
+}
+img { max-width: 100%; height: auto; }
+
+/* Audio replay buttons substituted for [anki:play]/[sound:] markers. */
+.anki-audio-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  margin: 0 3px;
+  vertical-align: middle;
+  border: none;
+  border-radius: 50%;
+  background: #4a90d9;
+  color: #fff;
+  font-size: 13px;
+  cursor: pointer;
+}
+.anki-audio-button:hover { background: #3a7bc0; }
+body.nightMode .anki-audio-button { background: #5c8fc7; }

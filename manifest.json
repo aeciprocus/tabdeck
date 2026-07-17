@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "AnkiConnect All-in-One",
-  "version": "2.4",
+  "version": "2.5",
   "description": "A Chrome extension to add and review Anki cards via AnkiConnect with lockdown mode.",
   "permissions": [
     "activeTab",
@@ -41,9 +41,21 @@
       "run_at": "document_idle"
     }
   ],
+  "sandbox": {
+    "pages": ["renderer/card.html"]
+  },
+  "content_security_policy": {
+    "sandbox": "sandbox allow-scripts allow-modals; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; object-src 'none'; child-src 'none'; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; font-src 'self' data: https:"
+  },
   "web_accessible_resources": [
     {
-      "resources": ["vendor/katex/katex.min.css", "vendor/katex/fonts/*"],
+      "resources": [
+        "vendor/katex/katex.min.css",
+        "vendor/katex/fonts/*",
+        "overlay/*",
+        "renderer/*",
+        "vendor/katex/katex.min.js"
+      ],
       "matches": ["http://*/*", "https://*/*"]
     }
   ]

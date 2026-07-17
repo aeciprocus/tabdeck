@@ -2229,12 +2229,139 @@ function handleSpacebarShortcut(e) {
             text.textContent = `${completed} / ${total}`;
         }
     }
+    // ===================== RENDERER V2 (opt-in) =====================
+    // The two-frame architecture from docs/ARCHITECTURE.md: this script only
+    // MOUNTS the privileged overlay iframe and forwards data-free pokes; the
+    // overlay pulls card data itself over chrome.runtime. Enable with:
+    //   chrome.storage.local.set({ rendererV2: true })
+    // The legacy shadow-DOM path below remains the default until the v2
+    // feature port is complete (Phase 2 exit), then gets deleted.
+    let useV2 = false;
+    let v2Frame = null, v2Backdrop = null, v2Mode = null, v2PauseTimer = null, v2DoneTimer = null;
+    const V2_ORIGIN = new URL(chrome.runtime.getURL('')).origin;
+
+    chrome.storage.local.get('rendererV2').then(({ rendererV2 }) => { useV2 = rendererV2 === true; }).catch(() => {});
+    chrome.storage.onChanged.addListener((changes, area) => {
+        if (area === 'local' && 'rendererV2' in changes) {
+            useV2 = changes.rendererV2.newValue === true;
+            if (!useV2) v2Unmount();
+        }
+    });
+
+    function v2ApplyFrameStyles(mode) {
+        const s = v2Frame.style;
+        const set = (k, v) => s.setProperty(k, v, 'important');
+        set('position', 'fixed'); set('z-index', '2147483647'); set('border', 'none');
+        set('background', 'transparent'); set('color-scheme', 'normal');
+        if (mode === 'lockdown') {
+            set('inset', '0'); set('width', '100vw'); set('height', '100vh');
+        } else {
+            set('inset', 'auto 18px 18px auto');
+            set('width', 'min(420px, 92vw)'); set('height', 'min(540px, 80vh)');
+        }
+    }
+
+    function v2Mount(mode) {
+        if (v2Frame && v2Mode === mode) return;
+        v2Unmount();
+        v2Mode = mode;
+        if (mode === 'lockdown') {
+            v2Backdrop = document.createElement('div');
+            const b = v2Backdrop.style;
+            b.setProperty('position', 'fixed', 'important');
+            b.setProperty('inset', '0', 'important');
+            b.setProperty('z-index', '2147483646', 'important');
+            b.setProperty('background', 'rgba(0,0,0,0.55)', 'important');
+            b.setProperty('backdrop-filter', 'blur(6px)', 'important');
+            document.documentElement.appendChild(v2Backdrop);
+        }
+        v2Frame = document.createElement('iframe');
+        v2Frame.src = chrome.runtime.getURL('overlay/overlay.html') + '#' + mode;
+        v2ApplyFrameStyles(mode);
+        document.documentElement.appendChild(v2Frame);
+        // Land keyboard focus inside the shell so its shortcuts work.
+        v2Frame.addEventListener('load', () => { try { v2Frame.focus(); } catch (_) {} });
+    }
+
+    function v2Unmount() {
+        clearTimeout(v2PauseTimer); clearTimeout(v2DoneTimer);
+        if (v2Frame) { v2Frame.remove(); v2Frame = null; }
+        if (v2Backdrop) { v2Backdrop.remove(); v2Backdrop = null; }
+        v2Mode = null;
+    }
+
+    function v2Poke(evt) {
+        if (v2Frame?.contentWindow) {
+            v2Frame.contentWindow.postMessage({ __ankiV2: true, ...evt }, V2_ORIGIN);
+        }
+    }
+
+    // Overlay → content control channel (source-checked): the shell can't hide
+    // its own iframe, so the 15s pause visibility lives here.
+    window.addEventListener('message', (event) => {
+        if (!v2Frame || event.source !== v2Frame.contentWindow) return;
+        const msg = event.data;
+        if (!msg || msg.__ankiOverlayCtl !== true) return;
+        if (msg.action === 'pause' && typeof msg.until === 'number') {
+            const ms = msg.until - Date.now();
+            if (ms <= 0) return;
+            v2Frame.style.setProperty('display', 'none', 'important');
+            if (v2Backdrop) v2Backdrop.style.setProperty('display', 'none', 'important');
+            clearTimeout(v2PauseTimer);
+            v2PauseTimer = setTimeout(() => {
+                if (!v2Frame) return;
+                v2Frame.style.setProperty('display', 'block', 'important');
+                if (v2Backdrop) v2Backdrop.style.setProperty('display', 'block', 'important');
+                v2Poke({ event: 'refresh' });
+            }, ms);
+        }
+    });
+
+    function v2HandleMessage(request) {
+        switch (request.type) {
+            case 'SHOW_CARD':
+                v2Mount(v2Mode === 'lockdown' ? 'lockdown' : 'passive');
+                v2Poke({ event: 'refresh' });
+                break;
+            case 'HIDE_CARD':
+                if (v2Mode === 'passive') v2Unmount();
+                else v2Poke({ event: 'refresh' });
+                break;
+            case 'ENABLE_LOCKDOWN':
+                v2Mount('lockdown');
+                v2Poke({ event: 'refresh' });
+                break;
+            case 'DISABLE_LOCKDOWN':
+                if (v2Mode === 'lockdown') v2Unmount();
+                break;
+            case 'NO_CARDS_FOUND':
+                if (v2Frame) {
+                    v2Poke({ event: 'no-cards', deck: request.deck });
+                    if (v2Mode === 'passive') {
+                        clearTimeout(v2DoneTimer);
+                        v2DoneTimer = setTimeout(v2Unmount, 6000);
+                    }
+                }
+                break;
+            case 'UPDATE_LOCKDOWN_PROGRESS':
+            case 'CLEAR_CARD':
+                v2Poke({ event: 'refresh' });
+                break;
+        }
+    }
+    // =================== end RENDERER V2 block ===================
+
     // Initial log to confirm content script injection
     console.log("CONTENT: Anki Reviewer content script loaded and listening for messages.");
 
     chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         console.log(`CONTENT: Received message from background: '${request.type}'.`);
-        
+
+        if (useV2) {
+            v2HandleMessage(request);
+            return;
+        }
+
         if (request.type === 'SHOW_CARD') {
             // Pass both card and queueSize
             showCard(request.card, request.queueSize);
@@ -2308,6 +2435,15 @@ function handleSpacebarShortcut(e) {
     // raises the overlay while page focus is elsewhere (omnibox/another app), and
     // requiring hasFocus there would leave the tab a permanent blank blur.
     function claimCardIfFocused() {
+        if (useV2) {
+            // v2: the overlay pulls its own state; we just re-pin the card to
+            // this tab and nudge the shell to re-pull.
+            if (v2Mode === 'lockdown' && document.visibilityState === 'visible') {
+                try { chrome.runtime.sendMessage({ type: 'REQUEST_CARD_HERE' }); } catch (_) {}
+                v2Poke({ event: 'refresh' });
+            }
+            return;
+        }
         if (!isLockdownActive) return;
         if (document.visibilityState !== 'visible') return;
         const container = shadowRoot && shadowRoot.getElementById('anki-review-container');

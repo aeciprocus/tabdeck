@@ -12,6 +12,8 @@ INCLUDE=(
   manifest.json
   background
   shared
+  overlay
+  renderer
   content.js
   content.css
   popup.html

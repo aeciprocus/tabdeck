@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<!-- SANDBOXED (see manifest "sandbox"): unique opaque origin, no chrome.* APIs.
+     Deck HTML/CSS/JS renders here with full freedom — there is nothing to
+     steal and nothing to reach. Talks ONLY to the parent overlay frame via
+     postMessage (source-checked both ways). -->
+<link rel="stylesheet" href="../vendor/katex/katex.min.css">
+<link rel="stylesheet" href="card.css">
+<script src="../vendor/katex/katex.min.js"></script>
+</head>
+<body>
+<div id="card-root"></div>
+<script src="card.js"></script>
+</body>
+</html>
