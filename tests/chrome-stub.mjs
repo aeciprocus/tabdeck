@@ -16,6 +16,8 @@ function fakeEvent() {
 
 export function installChromeStub() {
     const store = {};
+    // Instrumentation counters the tests assert on.
+    const calls = { storageSet: 0, alarmsCreated: [] };
     const chrome = {
         runtime: {
             onStartup: fakeEvent(),
@@ -34,12 +36,15 @@ export function installChromeStub() {
                     }
                     return { ...store };
                 },
-                set: async (obj) => { Object.assign(store, obj); },
+                set: async (obj) => {
+                    calls.storageSet++;
+                    Object.assign(store, obj);
+                },
             },
         },
         alarms: {
             onAlarm: fakeEvent(),
-            create: () => {},
+            create: (name, info) => { calls.alarmsCreated.push({ name, info }); },
             clear: async () => true,
             get: async () => undefined,
         },
@@ -63,5 +68,5 @@ export function installChromeStub() {
         },
     };
     globalThis.chrome = chrome;
-    return { chrome, store };
+    return { chrome, store, calls };
 }

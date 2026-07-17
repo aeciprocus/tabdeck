@@ -6,6 +6,7 @@ import { deckHasCardReady } from '../anki/mirror.js';
 import { sendMessage, broadcastMessageToAllTabs } from '../tabs.js';
 import { playChime } from '../audio.js';
 import { fetchAndShowCard } from '../session.js';
+import { getSession, updateSession } from '../session-state.js';
 
 // When the user bails on a session with Emergency Unlock, the NEXT lockdown
 // session's card quota is multiplied by this factor. Cleared only once that
@@ -18,8 +19,11 @@ export const LOCKDOWN_DEBT_MULTIPLIER = 2;
 // the session begins as soon as cards come due — otherwise the overlay would
 // trap the user with nothing to answer.
 export async function engageLockdownSession() {
-    const { lockdownActive, cardsPerLockdown, selectedDeck, lockdownDebt } =
-        await chrome.storage.local.get(['lockdownActive', 'cardsPerLockdown', 'selectedDeck', 'lockdownDebt']);
+    const [{ cardsPerLockdown, selectedDeck }, { lockdownActive, lockdownDebt }] =
+        await Promise.all([
+            chrome.storage.local.get(['cardsPerLockdown', 'selectedDeck']),
+            getSession(),
+        ]);
     if (lockdownActive) return true; // already in a session
 
     const ready = selectedDeck ? await deckHasCardReady(selectedDeck) : false;
@@ -38,7 +42,7 @@ export async function engageLockdownSession() {
         ? Math.ceil(baseQuota * LOCKDOWN_DEBT_MULTIPLIER)
         : baseQuota;
 
-    await chrome.storage.local.set({
+    await updateSession({
         lockdownActive: true,
         lockdownCardsCompleted: 0,
         lockdownTotalCards: totalCards,
@@ -66,6 +70,6 @@ export async function injectLockdownOverlay() {
 
 export async function removeLockdownOverlay() {
     await broadcastMessageToAllTabs({ type: MSG.DISABLE_LOCKDOWN });
-    await chrome.storage.local.set({ lockdownActive: false });
+    await updateSession({ lockdownActive: false });
     await playChime();
 }

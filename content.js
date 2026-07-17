@@ -1730,17 +1730,18 @@
             e.preventDefault();
             e.stopPropagation();
             if (btn.disabled) return;
-            // Re-check storage in case another tab consumed the break first.
-            const { lockdownPauseUsed } = await chrome.storage.local.get('lockdownPauseUsed');
-            if (lockdownPauseUsed) {
+            // Session state is background-owned: request the pause and let the
+            // background arbitrate (it enforces one-shot-per-session, so two
+            // tabs racing for the break resolve there).
+            let resp = null;
+            try {
+                resp = await chrome.runtime.sendMessage({ type: 'REQUEST_LOCKDOWN_PAUSE' });
+            } catch (_) {}
+            if (!resp?.granted) {
                 btn.disabled = true;
                 btn.textContent = usedLabel;
                 return;
             }
-            await chrome.storage.local.set({
-                lockdownPauseUsed: true,
-                lockdownPauseUntil: Date.now() + LOCKDOWN_PAUSE_SECONDS * 1000,
-            });
             btn.disabled = true;
             btn.textContent = usedLabel;
 

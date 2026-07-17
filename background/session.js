@@ -1,7 +1,8 @@
 // background/session.js — the review-session flows: fetching/showing cards,
-// answering, quota accounting, session start/stop, undo. This is the module
-// the Phase-1b state machine will grow out of; for now it keeps the legacy
-// storage keys byte-for-byte (see docs/ARCHITECTURE.md Phase 1).
+// answering, quota accounting, session start/stop, undo. All volatile session
+// state goes through session-state.js (atomic doc + legacy mirrors); the
+// direct storage calls left here are for non-session keys only (cardQueue,
+// dailyStats, settings).
 import { MSG } from '../shared/messages.js';
 import {
     forceDeckReview, getCurrentCardAfterReview, fetchNoteMeta,
@@ -16,6 +17,7 @@ import {
 import { engageLockdownSession, removeLockdownOverlay } from './modes/lockdown.js';
 import { grantBlacklistUnlock } from './modes/blacklist.js';
 import { isScheduleStopBlocked, evaluateSchedule } from './modes/schedule.js';
+import { getSession, updateSession } from './session-state.js';
 
 // *** Global Fetch Lock ***
 let isFetching = false;
@@ -33,16 +35,17 @@ export async function fetchAndShowCard() {
         isFetching = true;
         console.log("SESSION: Mirror Scheduler Fetch called.");
 
-        const storage = await chrome.storage.local.get(['selectedDeck', 'lockedTabId']);
-        const selectedDeck = storage.selectedDeck;
+        const [{ selectedDeck }, session] = await Promise.all([
+            chrome.storage.local.get('selectedDeck'), getSession(),
+        ]);
         if (!selectedDeck) return;
 
         // Prefer the locked tab (set by lockdown start / blacklist review) so
         // we don't lose the card to whichever tab happens to be active right
         // now. Fall back to the active tab for passive mode.
         let tab = null;
-        if (storage.lockedTabId) {
-            try { tab = await chrome.tabs.get(storage.lockedTabId); } catch (_) {}
+        if (session.lockedTabId) {
+            try { tab = await chrome.tabs.get(session.lockedTabId); } catch (_) {}
         }
         if (!tab) {
             const [active] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
@@ -57,7 +60,7 @@ export async function fetchAndShowCard() {
         // ("the extension keeps resetting Anki"). Mid-session fetches skip this:
         // Anki is already reviewing, and the GUI can serve learn-ahead cards
         // that the capped stats don't count yet.
-        const { lockdownActive: inSession } = await chrome.storage.local.get('lockdownActive');
+        const inSession = session.lockdownActive;
         if (!inSession) {
             const anythingDue = await deckHasAnythingDue(selectedDeck);
             if (anythingDue === false) {
@@ -172,8 +175,8 @@ export async function answerCard(ease) {
     await recordDailyReview();
 
     // 2. Handle Lockdown Quotas
-    const { lockdownActive, lockdownCardsCompleted, lockdownTotalCards } =
-        await chrome.storage.local.get(['lockdownActive', 'lockdownCardsCompleted', 'lockdownTotalCards']);
+    const { lockdownActive, lockdownCardsCompleted, lockdownTotalCards, blacklistActiveSession } =
+        await getSession();
 
     if (lockdownActive) {
         const newCount = (lockdownCardsCompleted || 0) + 1;
@@ -181,7 +184,6 @@ export async function answerCard(ease) {
         if (newCount >= lockdownTotalCards) {
             // Branch: blacklist-triggered sessions grant a per-pattern unlock
             // token and exit cleanly — no break-timer cycle, no Anki sync.
-            const { blacklistActiveSession } = await chrome.storage.local.get('blacklistActiveSession');
             if (blacklistActiveSession) {
                 await grantBlacklistUnlock(blacklistActiveSession);
                 await removeLockdownOverlay();
@@ -194,7 +196,7 @@ export async function answerCard(ease) {
             // Completing a session pays off any outstanding skip debt, so the
             // next session returns to the normal quota and Emergency Unlock is
             // available again.
-            await chrome.storage.local.set({ lockdownCardsCompleted: 0, lockdownActive: false, lockedTabId: null, lockdownDebt: false });
+            await updateSession({ lockdownCardsCompleted: 0, lockdownActive: false, lockedTabId: null, lockdownDebt: false });
 
             // Arm the next break timer BEFORE syncing. Sync is a slow round-trip to
             // AnkiWeb and an MV3 service worker can be killed mid-await; if that
@@ -212,7 +214,7 @@ export async function answerCard(ease) {
             await syncCollection();
             return;
         } else {
-            await chrome.storage.local.set({ lockdownCardsCompleted: newCount });
+            await updateSession({ lockdownCardsCompleted: newCount });
             await broadcastMessageToAllTabs({
                 type: MSG.UPDATE_LOCKDOWN_PROGRESS,
                 completed: newCount,
@@ -244,7 +246,7 @@ export async function handleNoCards(tabId, deck) {
     // grant the unlock token instead of tearing down into a state where the
     // very next navigation re-triggers the gate and loops the "finished for
     // the day" toast forever.
-    const { blacklistActiveSession } = await chrome.storage.local.get('blacklistActiveSession');
+    const { blacklistActiveSession } = await getSession();
     if (blacklistActiveSession) {
         console.log(`SESSION: No cards left mid-blacklist-session — unlocking '${blacklistActiveSession.pattern}'.`);
         await grantBlacklistUnlock(blacklistActiveSession);
@@ -274,10 +276,10 @@ export async function displayCurrentCard() {
     // Prefer the locked tab — blacklist review and ongoing lockdown both pin
     // the card to a specific tab. Only fall back to the active tab when no
     // session has chosen one.
-    const { lockedTabId } = await chrome.storage.local.get('lockedTabId');
+    const session = await getSession();
     let tab = null;
-    if (lockedTabId) {
-        try { tab = await chrome.tabs.get(lockedTabId); } catch (_) {}
+    if (session.lockedTabId) {
+        try { tab = await chrome.tabs.get(session.lockedTabId); } catch (_) {}
     }
     if (!tab) {
         const [active] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
@@ -293,8 +295,7 @@ export async function displayCurrentCard() {
         return;
     }
 
-    const { lockdownActive } = await chrome.storage.local.get('lockdownActive');
-    if (lockdownActive) await chrome.storage.local.set({ lockedTabId: tab.id });
+    if (session.lockdownActive) await updateSession({ lockedTabId: tab.id });
 
     const card = currentQueue[0];
     await sendMessage(tab.id, { type: MSG.SHOW_CARD, card: card, queueSize: 1 });
@@ -308,15 +309,14 @@ export async function displayCurrentCard() {
 // so we never send HIDE_CARD and accidentally unblock the tab.
 export async function moveCardToTab(tabId) {
     if (!tabId) return;
-    const { lockdownActive } =
-        await chrome.storage.local.get(['lockdownActive', 'lockedTabId']);
+    const { lockdownActive } = await getSession();
     if (!lockdownActive) return;
     // NOTE: we intentionally do NOT clear the card off the previous tab here.
     // Leaving it in place means the card is never "nowhere" if the render on
     // the new tab no-ops (e.g. tab not yet 'complete'); the old tab stays a
     // harmless duplicate in the background and gets refreshed by onActivated
     // when revisited.
-    await chrome.storage.local.set({ lockedTabId: tabId });
+    await updateSession({ lockedTabId: tabId });
     const { cardQueue = [] } = await chrome.storage.local.get('cardQueue');
     if (cardQueue.length > 0) await displayCurrentCard();
     else await fetchAndShowCard();
@@ -354,18 +354,18 @@ export async function startReviewTimer() {
         // timer is armed only after the quota is met (see answerCard). Starting
         // with the wait instead made the first card appear a whole interval late
         // and looked like the quota was being ignored.
-        await chrome.storage.local.set({ isTimerRunning: true });
+        await updateSession({ isTimerRunning: true });
         await engageLockdownSession();
         return;
     }
-    await chrome.storage.local.set({ isTimerRunning: true });
+    await updateSession({ isTimerRunning: true });
 }
 
 export async function stopReviewTimer() {
     await chrome.alarms.clear(reviewAlarmName);
     await chrome.alarms.clear(lockdownAlarmName);
     await saveQueue([]);
-    await chrome.storage.local.set({
+    await updateSession({
         isTimerRunning: false,
         lockdownActive: false,
         lockedTabId: null,
@@ -395,10 +395,10 @@ export async function undoLastAnswer() {
     // Undoing "un-answers" a card, so give the quota point back — otherwise
     // the user pays one extra card for every undo.
     const { lockdownActive, lockdownCardsCompleted, lockdownTotalCards } =
-        await chrome.storage.local.get(['lockdownActive', 'lockdownCardsCompleted', 'lockdownTotalCards']);
+        await getSession();
     if (lockdownActive && (lockdownCardsCompleted || 0) > 0) {
         const newCount = lockdownCardsCompleted - 1;
-        await chrome.storage.local.set({ lockdownCardsCompleted: newCount });
+        await updateSession({ lockdownCardsCompleted: newCount });
         await broadcastMessageToAllTabs({
             type: MSG.UPDATE_LOCKDOWN_PROGRESS,
             completed: newCount,
@@ -413,6 +413,9 @@ export async function undoLastAnswer() {
 // Startup: keep the schedule heartbeat alive across restarts, then apply
 // always-on lockdown if configured.
 export async function handleAutoStart() {
+    // Eagerly migrate legacy session keys → sessionState doc (getSession is
+    // also lazily migrating, this just does it at a calm moment).
+    await getSession();
     armScheduleHeartbeat();
     await evaluateSchedule();
 

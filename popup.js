@@ -443,7 +443,8 @@ document.addEventListener('DOMContentLoaded', () => {
         const tabs = await chrome.tabs.query({});
         tabs.forEach(t => chrome.tabs.sendMessage(t.id, { type: 'DISABLE_LOCKDOWN' }).catch(()=>{}));
 
-        // 2. Save settings (Force reset lockdownActive to false so BG knows we are starting fresh)
+        // 2. Save settings. (Session flags like lockdownActive are background-
+        // owned now — the START_TIMER handler resets them before starting.)
         await chrome.storage.local.set({
             selectedDeck: selectedDeck,
             timerMinutes: timerMinutes.value,
@@ -453,11 +454,7 @@ document.addEventListener('DOMContentLoaded', () => {
             lockdownTimerSeconds: lockdownSeconds.value,
             cardsPerLockdown: cardsPerLockdown.value,
             autoResumeLockdown: autoResumeCheckbox.checked,
-            autoResumeDelay: autoResumeDelay.value,
-            
-            // CRITICAL: Reset these logic flags so the new session starts clean
-            lockdownActive: false,
-            lockdownCardsCompleted: 0
+            autoResumeDelay: autoResumeDelay.value
         });
 
         // 3. Send Start Command (This effectively restarts the timer with new settings)

@@ -18,6 +18,10 @@ import { isScheduleStopBlocked, evaluateSchedule, emergencyUnlock } from './mode
 import { playAudioFiles, stopOffscreenAudio, autoplayCardAudio } from './audio.js';
 import { sendMessage } from './tabs.js';
 import { setupContextMenus, handleIoMenuClick } from './io-menu.js';
+import { getSession, updateSession } from './session-state.js';
+
+// One 15-second overlay pause per Focus session (see content.js pause button).
+const LOCKDOWN_PAUSE_SECONDS = 15;
 
 // --- Lifecycle ---
 chrome.runtime.onStartup.addListener(handleAutoStart);
@@ -38,7 +42,13 @@ chrome.runtime.onInstalled.addListener(async (details) => {
 // --- Message router ---
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     (async () => {
-        if (request.type === MSG.START_TIMER) await startReviewTimer();
+        if (request.type === MSG.START_TIMER) {
+            // Starting fresh clears any stale in-session flags (this reset used
+            // to live in popup.js as a direct storage write — session state is
+            // background-owned now).
+            await updateSession({ lockdownActive: false, lockdownCardsCompleted: 0 });
+            await startReviewTimer();
+        }
         else if (request.type === MSG.STOP_TIMER) {
             // A filled schedule block forbids manual stops — Emergency Unlock is
             // the only way out (see EMERGENCY_UNLOCK).
@@ -91,6 +101,18 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         else if (request.type === MSG.UNDO_ANSWER) {
             await undoLastAnswer();
         }
+        else if (request.type === MSG.REQUEST_LOCKDOWN_PAUSE) {
+            // One-shot per session, enforced here (the content script's local
+            // check is just fast-path UI; two tabs racing resolve here).
+            const { lockdownPauseUsed } = await getSession();
+            if (lockdownPauseUsed) {
+                sendResponse({ granted: false });
+            } else {
+                const until = Date.now() + LOCKDOWN_PAUSE_SECONDS * 1000;
+                await updateSession({ lockdownPauseUsed: true, lockdownPauseUntil: until });
+                sendResponse({ granted: true, until });
+            }
+        }
     })();
     // Keep the message port open for handlers that respond asynchronously
     // (UPDATE_NOTE_FIELDS).
@@ -125,18 +147,19 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
     const url = changeInfo.url || tab?.url;
     if (!url || !/^https?:\/\//i.test(url)) return;
 
-    const state = await chrome.storage.local.get([
-        'lockdownActive',
-        'lockdownWhitelist',
-        'blacklistEntries',
-        'blacklistUnlocks',
-        'blacklistActiveSession',
+    const [state, session] = await Promise.all([
+        chrome.storage.local.get([
+            'lockdownWhitelist',
+            'blacklistEntries',
+            'blacklistUnlocks',
+        ]),
+        getSession(),
     ]);
     const whitelist = state.lockdownWhitelist || [];
 
     // 1. Whitelist re-evaluation: keep the overlay in sync with the tab's
     //    current URL whenever lockdown is active.
-    if (state.lockdownActive) {
+    if (session.lockdownActive) {
         if (urlMatchesAnyPattern(url, whitelist)) {
             sendMessage(tabId, { type: MSG.DISABLE_LOCKDOWN });
         } else if (changeInfo.status === 'complete') {
@@ -149,7 +172,7 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
     // 2. Blacklist enforcement: only check when nothing else is gating the
     //    user. The active-session guard prevents triggering during the
     //    review itself.
-    if (state.blacklistActiveSession) return;
+    if (session.blacklistActiveSession) return;
 
     const entry = findBlacklistEntry(url, state.blacklistEntries);
     if (!entry) return;
@@ -162,8 +185,10 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
 
 // --- Tab switches: card follows the user in Focus mode ---
 chrome.tabs.onActivated.addListener(async (activeInfo) => {
-    const { lockdownActive, lockedTabId, lockdownWhitelist = [] } =
-        await chrome.storage.local.get(['lockdownActive', 'lockedTabId', 'lockdownWhitelist']);
+    const [{ lockdownWhitelist = [] }, { lockdownActive, lockedTabId }] =
+        await Promise.all([
+            chrome.storage.local.get('lockdownWhitelist'), getSession(),
+        ]);
     if (!lockdownActive || activeInfo.tabId === lockedTabId) return;
 
     let newTab = null;

@@ -7,6 +7,7 @@
 // away or un-lock early.
 import { lockdownAlarmName, reviewAlarmName, autoResumeAlarmName } from '../scheduler.js';
 import { startReviewTimer, stopReviewTimer } from '../session.js';
+import { getSession, updateSession } from '../session-state.js';
 
 export function currentSlotIsBlack(schedule, date = new Date()) {
     if (!Array.isArray(schedule) || schedule.length !== 7) return false;
@@ -19,9 +20,11 @@ export function currentSlotIsBlack(schedule, date = new Date()) {
 // always refuses Stop — Emergency Unlock is the only bail. No longer gated on
 // `scheduleLocked` (which now only governs the 3-day grid-edit freeze).
 export async function isScheduleStopBlocked() {
-    const st = await chrome.storage.local.get(['focusSchedule', 'scheduleEmergencyUntil']);
-    if (st.scheduleEmergencyUntil && Date.now() < st.scheduleEmergencyUntil) return false;
-    return currentSlotIsBlack(st.focusSchedule);
+    const [{ focusSchedule }, { scheduleEmergencyUntil }] = await Promise.all([
+        chrome.storage.local.get('focusSchedule'), getSession(),
+    ]);
+    if (scheduleEmergencyUntil && Date.now() < scheduleEmergencyUntil) return false;
+    return currentSlotIsBlack(focusSchedule);
 }
 
 // Reconcile actual Focus state with the schedule. Focus engages during any
@@ -29,24 +32,23 @@ export async function isScheduleStopBlocked() {
 // (the lock only governs whether you may manually stop). Runs every minute, on
 // startup, and whenever the schedule/lock changes.
 export async function evaluateSchedule() {
-    const st = await chrome.storage.local.get([
-        'focusSchedule', 'scheduleEngaged',
-        'scheduleEmergencyUntil', 'isTimerRunning', 'selectedDeck',
-        'lockdownActive'
+    const [{ focusSchedule, selectedDeck }, st] = await Promise.all([
+        chrome.storage.local.get(['focusSchedule', 'selectedDeck']),
+        getSession(),
     ]);
 
-    const hasSchedule = Array.isArray(st.focusSchedule) &&
-        st.focusSchedule.some(d => Array.isArray(d) && d.some(Boolean));
-    if (!hasSchedule || !st.selectedDeck) {
+    const hasSchedule = Array.isArray(focusSchedule) &&
+        focusSchedule.some(d => Array.isArray(d) && d.some(Boolean));
+    if (!hasSchedule || !selectedDeck) {
         if (st.scheduleEngaged) {
-            await chrome.storage.local.set({ scheduleEngaged: false });
+            await updateSession({ scheduleEngaged: false });
             await stopReviewTimer();
         }
         return;
     }
 
     const reprieved = st.scheduleEmergencyUntil && Date.now() < st.scheduleEmergencyUntil;
-    const shouldEngage = currentSlotIsBlack(st.focusSchedule) && !reprieved;
+    const shouldEngage = currentSlotIsBlack(focusSchedule) && !reprieved;
 
     if (shouldEngage) {
         // "Engaged" must mean a card is on screen (lockdownActive) OR a timer
@@ -60,11 +62,11 @@ export async function evaluateSchedule() {
             !!(await chrome.alarms.get(lockdownAlarmName)) ||
             !!(await chrome.alarms.get(reviewAlarmName));
         if (!st.scheduleEngaged || !alarmAlive) {
-            await chrome.storage.local.set({ scheduleEngaged: true, lockdownEnabled: true });
+            await updateSession({ scheduleEngaged: true }, { lockdownEnabled: true });
             await startReviewTimer();
         }
     } else if (st.scheduleEngaged) {
-        await chrome.storage.local.set({ scheduleEngaged: false });
+        await updateSession({ scheduleEngaged: false });
         await stopReviewTimer();
         await chrome.alarms.clear(autoResumeAlarmName); // don't let auto-resume fight the schedule
     }
@@ -78,13 +80,15 @@ export async function evaluateSchedule() {
 //   • If the block ends during the break, the schedule heartbeat tears Focus
 //     down on time, exactly as it would normally.
 export async function emergencyUnlock() {
-    const st = await chrome.storage.local.get([
-        'focusSchedule', 'lockdownDebt',
-        'lockdownTimerMinutes', 'lockdownTimerSeconds',
+    const [st, { lockdownDebt }] = await Promise.all([
+        chrome.storage.local.get([
+            'focusSchedule', 'lockdownTimerMinutes', 'lockdownTimerSeconds',
+        ]),
+        getSession(),
     ]);
-    if (st.lockdownDebt) return; // already owed — can't chain skips
+    if (lockdownDebt) return; // already owed — can't chain skips
 
-    await chrome.storage.local.set({
+    await updateSession({
         lockdownActive: false,
         lockdownCardsCompleted: 0,
         blacklistActiveSession: null,
@@ -109,10 +113,9 @@ export async function emergencyUnlock() {
     // (instead of re-arming it). Outside a schedule, the alarm just drives the
     // next manual cycle. Either way the next session reads the 2× debt.
     const inBlock = currentSlotIsBlack(st.focusSchedule);
-    await chrome.storage.local.set({
-        lockdownEnabled: true,
+    await updateSession({
         isTimerRunning: true,
         ...(inBlock ? { scheduleEngaged: true } : {}),
-    });
+    }, { lockdownEnabled: true });
     chrome.alarms.create(lockdownAlarmName, { delayInMinutes: breakMin });
 }

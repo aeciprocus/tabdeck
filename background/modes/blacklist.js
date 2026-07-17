@@ -5,6 +5,7 @@ import { deckHasAnythingDue } from '../anki/mirror.js';
 import { sendMessage, waitForTabComplete } from '../tabs.js';
 import { injectLockdownOverlay } from './lockdown.js';
 import { fetchAndShowCard } from '../session.js';
+import { updateSession } from '../session-state.js';
 
 // Grant the timed unlock token a blacklist session was reviewing toward and
 // tear the session state down. Shared by the quota-met path (earned it) and
@@ -13,13 +14,14 @@ import { fetchAndShowCard } from '../session.js';
 export async function grantBlacklistUnlock(session) {
     const { blacklistUnlocks = {} } = await chrome.storage.local.get('blacklistUnlocks');
     blacklistUnlocks[session.pattern] = Date.now() + session.durationMinutes * 60 * 1000;
-    await chrome.storage.local.set({
-        blacklistUnlocks,
+    // The token grant and the session teardown must land together — `extra`
+    // rides in the same atomic write.
+    await updateSession({
         blacklistActiveSession: null,
         lockdownActive: false,
         lockdownCardsCompleted: 0,
         lockedTabId: null,
-    });
+    }, { blacklistUnlocks });
 }
 
 // Trigger a forced-review session because the user navigated to a blacklisted
@@ -49,7 +51,7 @@ export async function startBlacklistReview(tabId, entry) {
     }
 
     console.log(`BLACKLIST: hit on tab ${tabId}: ${entry.pattern} (quota ${entry.quota}, unlock ${entry.durationMinutes}m).`);
-    await chrome.storage.local.set({
+    await updateSession({
         lockdownActive: true,
         lockdownCardsCompleted: 0,
         lockdownTotalCards: entry.quota,

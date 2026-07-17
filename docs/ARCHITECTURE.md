@@ -1,6 +1,8 @@
 # v1 Public Architecture: AnkiConnect All-in-One
 
-Status: proposed 2026-07-17. Product decisions fixed by Christian; architecture proposed by Claude.
+Status: proposed 2026-07-17; approved same day. Product decisions fixed by Christian.
+Progress: Phase 0 ✅ (tag v2.4) · Phase 1 ✅ (part 1: ES-module decomposition, load-tested;
+part 2: atomic sessionState doc + migrator — tag v2.5) · Phase 2 next.
 
 ## Product decisions (fixed)
 
