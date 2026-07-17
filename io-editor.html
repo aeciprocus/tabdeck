@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Image Occlusion → Anki</title>
+<style>
+    :root {
+        --bg: #ffffff;
+        --panel: #fbfbfa;
+        --text: #37352f;
+        --text-secondary: #9b9a97;
+        --border: #e0e0e0;
+        --hover: #f1f1ef;
+        --black: #000000;
+        --accent: #2e7d32;
+        --danger: #d44c47;
+        --radius: 6px;
+    }
+    body.dark {
+        --bg: #191919;
+        --panel: #232323;
+        --text: #d4d4d4;
+        --text-secondary: #9b9a97;
+        --border: #2f2f2f;
+        --hover: #2c2c2c;
+        --black: #ffffff;
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; }
+    body {
+        margin: 0;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, "Apple Color Emoji", Arial, sans-serif;
+        font-size: 14px;
+        background: var(--bg);
+        color: var(--text);
+        display: flex;
+        flex-direction: column;
+    }
+
+    header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 10px 16px;
+        border-bottom: 1px solid var(--border);
+        flex: 0 0 auto;
+    }
+    header .title { font-weight: 600; font-size: 15px; }
+    header .hint { font-size: 12px; color: var(--text-secondary); }
+
+    main { flex: 1 1 auto; display: flex; min-height: 0; }
+
+    #stage {
+        flex: 1 1 auto;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        overflow: auto;
+        padding: 18px;
+        background:
+            linear-gradient(45deg, rgba(128,128,128,0.06) 25%, transparent 25%, transparent 75%, rgba(128,128,128,0.06) 75%),
+            linear-gradient(45deg, rgba(128,128,128,0.06) 25%, transparent 25%, transparent 75%, rgba(128,128,128,0.06) 75%);
+        background-size: 22px 22px;
+        background-position: 0 0, 11px 11px;
+    }
+    #canvas {
+        box-shadow: 0 6px 24px rgba(0,0,0,0.18);
+        border-radius: 4px;
+        cursor: crosshair;
+        display: none;
+        max-width: none;
+    }
+    #empty-state {
+        text-align: center;
+        color: var(--text-secondary);
+        max-width: 420px;
+        line-height: 1.6;
+    }
+    #empty-state .big { font-size: 40px; margin-bottom: 8px; }
+    #empty-state b { color: var(--text); }
+
+    aside {
+        flex: 0 0 300px;
+        border-left: 1px solid var(--border);
+        background: var(--panel);
+        padding: 14px 16px 20px;
+        overflow-y: auto;
+    }
+    aside h2 {
+        font-size: 11px;
+        font-weight: 600;
+        color: var(--text-secondary);
+        text-transform: uppercase;
+        letter-spacing: 0.5px;
+        margin: 16px 0 6px;
+    }
+    aside h2:first-child { margin-top: 0; }
+    select, input[type="text"], textarea {
+        width: 100%;
+        padding: 6px 8px;
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        font-size: 13px;
+        color: var(--text);
+        background: var(--bg);
+        margin-bottom: 6px;
+        font-family: inherit;
+    }
+    textarea { resize: vertical; }
+    select:focus, input:focus, textarea:focus { outline: none; border-color: var(--black); }
+
+    .radio-row { display: flex; align-items: center; gap: 6px; padding: 3px 0; font-size: 13px; cursor: pointer; }
+    .radio-row input { margin: 0; cursor: pointer; }
+    .radio-desc { font-size: 11px; color: var(--text-secondary); margin: 0 0 4px 20px; }
+
+    .btn {
+        width: 100%;
+        padding: 8px 12px;
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        background: var(--bg);
+        color: var(--text);
+        font-weight: 500;
+        font-size: 13px;
+        cursor: pointer;
+        margin-top: 6px;
+    }
+    .btn:hover { background: var(--hover); }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+    .btn-primary:hover { filter: brightness(1.08); background: var(--accent); }
+    .btn-row { display: flex; gap: 6px; }
+    .btn-row .btn { flex: 1; }
+
+    #crop-bar {
+        display: none;
+        gap: 8px;
+        align-items: center;
+        padding: 8px 16px;
+        background: #fff7e0;
+        border-bottom: 1px solid #eadfae;
+        color: #6b5d1f;
+        font-size: 13px;
+    }
+    body.dark #crop-bar { background: #3a3420; border-bottom-color: #57502f; color: #e8dfae; }
+    #crop-bar .btn { width: auto; margin: 0; padding: 5px 12px; }
+
+    #status { margin-top: 10px; font-size: 12px; min-height: 32px; color: var(--text-secondary); white-space: pre-line; }
+    #status.ok { color: var(--accent); font-weight: 600; }
+    #status.err { color: var(--danger); font-weight: 600; }
+
+    #shape-count { font-size: 12px; color: var(--text-secondary); margin: 4px 0 2px; }
+    .kbd {
+        font-family: ui-monospace, Menlo, monospace;
+        font-size: 11px;
+        padding: 0 5px;
+        border: 1px solid var(--border);
+        border-bottom-width: 2px;
+        border-radius: 3px;
+        background: var(--hover);
+    }
+    footer-note { display: block; }
+</style>
+</head>
+<body>
+    <header>
+        <div class="title">🖼 Image Occlusion → Anki</div>
+        <div class="hint">Drag on the image to draw a mask · click a mask to select · <span class="kbd">⌫</span> deletes</div>
+    </header>
+
+    <div id="crop-bar">
+        <span>✂️ <b>Crop first:</b> drag over the part of the screenshot you want to keep.</span>
+        <button id="crop-apply" class="btn">Apply crop</button>
+        <button id="crop-skip" class="btn">Use full image</button>
+    </div>
+
+    <main>
+        <div id="stage">
+            <canvas id="canvas"></canvas>
+            <div id="empty-state">
+                <div class="big">🖼</div>
+                <div><b>No image loaded.</b></div>
+                <div style="margin-top:6px;">
+                    Paste an image (<span class="kbd">⌘V</span> / <span class="kbd">Ctrl V</span>),
+                    choose a file on the right, or right-click any image on a web page and pick
+                    <b>“Anki: Image Occlusion from this image”</b>.
+                </div>
+                <div id="load-error" style="margin-top:10px; color: var(--danger);"></div>
+            </div>
+        </div>
+
+        <aside>
+            <h2>Deck</h2>
+            <select id="deck-select"><option>Loading…</option></select>
+
+            <h2>Note type</h2>
+            <select id="model-select"><option>Loading…</option></select>
+
+            <h2>Occlusion mode</h2>
+            <label class="radio-row"><input type="radio" name="io-mode" value="ao" checked> Hide All, Guess One</label>
+            <div class="radio-desc">Every mask stays hidden; the tested one is highlighted.</div>
+            <label class="radio-row"><input type="radio" name="io-mode" value="oa"> Hide One, Guess One</label>
+            <div class="radio-desc">Only the tested mask is hidden; the rest stay visible.</div>
+
+            <h2>Header</h2>
+            <input type="text" id="header-input" placeholder="Shown above the image (optional)">
+
+            <h2>Remarks</h2>
+            <textarea id="remarks-input" rows="2" placeholder="Shown on the back (optional)"></textarea>
+
+            <h2>Tags</h2>
+            <input type="text" id="tags-input" placeholder="space separated (optional)">
+
+            <h2>Masks</h2>
+            <div id="shape-count">0 masks drawn</div>
+            <div class="btn-row">
+                <button id="undo-shape-btn" class="btn">↶ Undo mask</button>
+                <button id="clear-shapes-btn" class="btn">Clear all</button>
+            </div>
+
+            <h2>Image</h2>
+            <button id="file-btn" class="btn">📁 Choose image file…</button>
+            <input type="file" id="file-input" accept="image/*" style="display:none;">
+
+            <button id="create-btn" class="btn btn-primary" style="margin-top:16px;">➕ Create cards (one per mask)</button>
+            <div id="status"></div>
+        </aside>
+    </main>
+
+    <script src="anki-client.js"></script>
+    <script src="io-editor.js"></script>
+</body>
+</html>

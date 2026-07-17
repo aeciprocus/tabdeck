@@ -1,0 +1,2324 @@
+(function() {
+    // This IIFE and guard prevent the script from running multiple times on the same page,
+    // which would cause errors with variable re-declaration.
+    if (window.ankiReviewerInitialized) {
+        return;
+    }
+    window.ankiReviewerInitialized = true;
+
+    let shadowHost = null;
+    let shadowRoot = null;
+    let isLockdownActive = false; // Add this line
+    let oneByOneInstance = null;
+
+    // True if focus is in a host-page input/textarea/contenteditable.
+    // Used to suppress our keyboard shortcuts so we don't hijack typing.
+    function isEditableTarget(t) {
+        if (!t) return false;
+        const tag = t.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+        if (t.isContentEditable) return true;
+        return false;
+    }
+
+    // The real (possibly shadow-DOM-internal) target of an event. Listeners on
+    // `document` see events from inside our open shadow root retargeted to the
+    // HOST element, so e.target alone can't tell "typing in our own type-in
+    // input / field editor" from "keys pressed on the page". composedPath()[0]
+    // pierces the retargeting.
+    function eventTarget(e) {
+        return (e.composedPath && e.composedPath()[0]) || e.target;
+    }
+
+    // While the in-session field editor is open, ALL card shortcuts must stay
+    // dead — even with focus outside a textarea — or a stray Space/1-4 would
+    // rate the card hidden behind the editor.
+    function isFieldEditorOpen() {
+        return !!(shadowRoot && shadowRoot.getElementById('anki-field-editor'));
+    }
+
+    // Re-clamp the floating card into the current viewport. Called when the
+    // host window is resized (e.g., user enters split-screen) so the card
+    // doesn't end up off-screen with stale top/left values.
+    function clampCardToViewport() {
+        if (!shadowHost || !shadowRoot) return;
+        if (isLockdownActive) return;
+        if (shadowHost.style.display === 'none') return;
+
+        const container = shadowRoot.getElementById('anki-review-container');
+        if (!container) return;
+
+        const margin = 10;
+        const rect = shadowHost.getBoundingClientRect();
+        // offsetWidth/Height already reflect the CSS max-width/height clamp.
+        const w = container.offsetWidth;
+        const h = container.offsetHeight;
+
+        const maxTop = Math.max(margin, window.innerHeight - h - margin);
+        const maxLeft = Math.max(margin, window.innerWidth - w - margin);
+        const top = Math.max(margin, Math.min(rect.top, maxTop));
+        const left = Math.max(margin, Math.min(rect.left, maxLeft));
+
+        if (Math.abs(top - rect.top) > 0.5 || Math.abs(left - rect.left) > 0.5) {
+            shadowHost.style.bottom = 'auto';
+            shadowHost.style.right = 'auto';
+            shadowHost.style.top = top + 'px';
+            shadowHost.style.left = left + 'px';
+            cardState = { top, left, width: w, height: h };
+            chrome.storage.local.set({ ankiCardState: cardState });
+        }
+    }
+
+    window.addEventListener('resize', clampCardToViewport);
+
+    // --- 1. NEW: State for Position and Size ---
+    // Default to null (which means use CSS defaults) until user moves it
+    let cardState = {
+        top: null,
+        left: null,
+        width: 400, // Default width
+        height: 300 // Default height
+    };
+
+    // Load saved position from storage immediately
+    chrome.storage.local.get(['ankiCardState'], (result) => {
+        if (result.ankiCardState) {
+            cardState = result.ankiCardState;
+        }
+    });
+
+    const ANKI_MEDIA_URL = 'http://127.0.0.1:8765/_anki/';
+
+    /**
+     * Processes card HTML to correctly reference media files.
+     * 1. Prepends the Anki media server URL to image `src` attributes.
+     * 2. Replaces Anki's special `[anki:play:a:INDEX]` syntax with playable audio buttons
+     *    by looking up the filename in the `card.audio` array.
+     * 3. Also handles the legacy `[sound:FILENAME]` syntax for robustness.
+     * @param {string} html - The HTML content of the card's question or answer.
+     * @param {object} card - The full card object from AnkiConnect, containing media arrays.
+     * @returns {string} The processed HTML with corrected media references.
+     */
+    function processCardMedia(html, card) {
+        let processedHtml = html;
+
+        // --- START OF THE FIX ---
+
+        // 0. Convert <anki-mathjax> custom elements to LaTeX delimiters so our
+        //    KaTeX text-node walker picks them up downstream. Anki uses
+        //    `block="true"` for display math; default is inline.
+        processedHtml = processedHtml.replace(
+            /<anki-mathjax\b([^>]*)>([\s\S]*?)<\/anki-mathjax>/gi,
+            (_m, attrs, inner) => {
+                const isBlock = /\bblock\s*=\s*["']?\s*true\s*["']?/i.test(attrs);
+                // Strip any inline HTML Anki may have nested inside; the
+                // renderer wants raw TeX between the delimiters.
+                const tex = inner.replace(/<[^>]+>/g, '').replace(/&amp;/g, '&')
+                                 .replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+                return isBlock ? `\\[${tex}\\]` : `\\(${tex}\\)`;
+            }
+        );
+
+        // 1. Handle [anki:play:q:N] AND [anki:play:a:N] markers (modern Anki
+        //    replaces [sound:...] with these in the rendered HTML — q on the
+        //    question side, a on the answer side). Both index into card.audio,
+        //    which the background builds from the note's fields in field order.
+        processedHtml = processedHtml.replace(/\[anki:play:([qa]):(\d+)\]/g, (match, _side, indexStr) => {
+            const index = parseInt(indexStr, 10);
+            const filename = card.audio?.[index]?.filename;
+            if (filename) return `<button class="anki-audio-button" data-audio-src="${filename}">&#9654; Play Audio</button>`;
+            console.warn(`CONTENT: audio placeholder '${match}' has no matching file in card.audio`);
+            return '';
+        });
+
+        // 2. Handle legacy [sound:FILENAME] syntax.
+        processedHtml = processedHtml.replace(/\[sound:(.+?)\]/g, (_match, filename) => {
+            const decodedFilename = decodeURIComponent(filename);
+            return `<button class="anki-audio-button" data-audio-src="${decodedFilename}">&#9654; Play Audio</button>`;
+        });
+
+        // 3. Replace image src attrs with the data URLs the background fetched.
+        const tempDiv = document.createElement('div');
+        tempDiv.innerHTML = processedHtml;
+
+        tempDiv.querySelectorAll('img').forEach(img => {
+            const encodedSrc = img.getAttribute('src');
+            if (!encodedSrc || !card.imageDataUrls) return;
+            const decodedSrc = decodeURIComponent(encodedSrc);
+            const dataUrl = card.imageDataUrls[encodedSrc] || card.imageDataUrls[decodedSrc];
+            if (dataUrl) img.setAttribute('src', dataUrl);
+            else console.warn(`CONTENT: no data URL for image src="${encodedSrc}"`);
+        });
+
+        // --- END OF THE FIX ---
+
+        return tempDiv.innerHTML;
+    }
+
+    /**
+     * REWRITTEN - Delegated Playback
+     * This is the definitive solution for cross-origin security issues. Instead of trying to play
+     * audio here and violating security policies, it sends a message to the background script,
+     * which has the necessary permissions to play audio from localhost via an offscreen document.
+     */
+    function attachMediaListeners() {
+        if (!shadowRoot) return;
+
+        shadowRoot.querySelectorAll('.anki-audio-button').forEach(button => {
+            button.addEventListener('click', (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+
+                const filename = event.currentTarget.dataset.audioSrc;
+                if (!filename) return;
+
+                // Hand the *filename* to the background script. It fetches the
+                // file via AnkiConnect's `retrieveMediaFile` (base64) and plays
+                // it through the offscreen doc as a data: URL. Going through
+                // HTTP at `_anki/<file>` doesn't work — that path isn't served
+                // by AnkiConnect, and even if it were, the offscreen origin
+                // would be subject to CORS.
+                console.log(`CONTENT: Requesting background script to play '${filename}'`);
+                chrome.runtime.sendMessage({ type: 'PLAY_AUDIO_IN_BACKGROUND', filename });
+            });
+        });
+    }
+
+    // ---- Card audio autoplay --------------------------------------------
+    // Anki plays a card's audio automatically when the side is shown; mirror
+    // that. The background dedupes by cardId+side, so overlay re-renders (tab
+    // switches in Focus mode, post-edit refreshes) don't replay.
+    function audioFilenamesIn(el) {
+        if (!el) return [];
+        return Array.from(el.querySelectorAll('.anki-audio-button'))
+            .map(b => b.dataset.audioSrc)
+            .filter(Boolean);
+    }
+
+    // R shortcut: replay the audio of whichever side is currently visible
+    // (answer side includes its {{FrontSide}} audio, like Anki's replay).
+    function replayCardAudio() {
+        if (!shadowRoot) return;
+        const answerEl = shadowRoot.getElementById('anki-answer');
+        const onAnswer = answerEl && answerEl.style.display !== 'none';
+        const side = onAnswer ? answerEl : shadowRoot.getElementById('anki-question');
+        const files = audioFilenamesIn(side);
+        if (!files.length) return;
+        try {
+            chrome.runtime.sendMessage({ type: 'PLAY_AUDIO_LIST', filenames: files });
+        } catch (_) {}
+    }
+
+    function autoplayCardAudio(card, side) {
+        if (!shadowRoot || !card) return;
+        const qEl = shadowRoot.getElementById('anki-question');
+        const aEl = shadowRoot.getElementById('anki-answer');
+        let files;
+        if (side === 'q') {
+            files = audioFilenamesIn(qEl);
+        } else {
+            // The answer side usually re-includes the question's audio via
+            // {{FrontSide}} — skip that shared prefix so flipping the card
+            // only plays the *new* audio, like Anki does.
+            const q = audioFilenamesIn(qEl);
+            const a = audioFilenamesIn(aEl);
+            let skip = 0;
+            while (skip < q.length && skip < a.length && q[skip] === a[skip]) skip++;
+            files = a.slice(skip);
+        }
+        if (!files.length) return;
+        try {
+            chrome.runtime.sendMessage({
+                type: 'AUTOPLAY_CARD_AUDIO',
+                cardId: card.cardId,
+                side,
+                filenames: files,
+            });
+        } catch (_) {}
+    }
+
+    // ---- {{type:...}} (type-in-the-answer) support ------------------------
+    // Outside Anki's own reviewer, a {{type:Field}} template renders as the
+    // literal marker "[[type:Field]]" — which is what guiCurrentCard hands us.
+    // Swap it for a real input on the question side, and render Anki's
+    // green/red character diff on the answer side when the card is flipped.
+    const TYPE_MARKER_RE = /\[\[type:([^\]]+)\]\]/;
+    let typeInState = null; // { active, expected, typed, fieldName }
+    let currentCard = null; // card currently rendered in the overlay (E shortcut, replays)
+
+    // Field values are HTML; the comparison target is their plain text
+    // (media stripped, whitespace collapsed) — mirroring Anki.
+    function stripFieldToPlainText(html) {
+        const s = String(html || '').replace(/\[sound:[^\]]+\]/g, ' ');
+        const div = document.createElement('div');
+        div.innerHTML = s;
+        return (div.textContent || '')
+            .replace(/ /g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+    }
+
+    // For {{type:cloze:Text}}: the expected answer is the cloze deletion(s)
+    // matching this card's ordinal, joined with ", " like Anki joins them.
+    function clozeExpectedAnswer(fieldValue, ord) {
+        const answers = [];
+        const re = /\{\{c(\d+)::([\s\S]*?)\}\}/g;
+        let m;
+        while ((m = re.exec(String(fieldValue || ''))) !== null) {
+            if (parseInt(m[1], 10) === (ord + 1)) answers.push(m[2].split('::')[0]);
+        }
+        return answers.map(stripFieldToPlainText).filter(Boolean).join(', ');
+    }
+
+    function prepareTypeIn(card, qHtml, aHtml) {
+        const state = { active: false, expected: '', typed: '', fieldName: '' };
+        const stripAll = (h) => h.replace(new RegExp(TYPE_MARKER_RE.source, 'g'), '');
+
+        const m = qHtml.match(TYPE_MARKER_RE);
+        if (!m) {
+            // No type input on the question — still remove stray markers so
+            // they never render as literal text.
+            return { question: stripAll(qHtml), answer: stripAll(aHtml), state };
+        }
+
+        let spec = m[1];
+        let isCloze = false;
+        if (spec.startsWith('cloze:')) { isCloze = true; spec = spec.slice('cloze:'.length); }
+        if (spec.startsWith('nc:')) spec = spec.slice('nc:'.length);
+
+        const fieldVal = card.fields?.[spec]?.value;
+        state.expected = isCloze
+            ? clozeExpectedAnswer(fieldVal, card.ord || 0)
+            : stripFieldToPlainText(fieldVal);
+        state.fieldName = spec;
+        state.active = true;
+
+        const inputHtml =
+            '<input type="text" id="anki-type-input" class="anki-type-input" ' +
+            'autocomplete="off" autocapitalize="off" spellcheck="false" ' +
+            'placeholder="Type the answer, then Enter">';
+        const question = stripAll(qHtml.replace(TYPE_MARKER_RE, inputHtml));
+        const answer = stripAll(aHtml.replace(
+            TYPE_MARKER_RE, '<div id="anki-type-diff" class="anki-type-diff"></div>'));
+        return { question, answer, state };
+    }
+
+    // Character-level LCS diff between what was typed and the expected answer.
+    // Returns [op, char] pairs (op: eq | del | ins), or null when the strings
+    // are pathologically long.
+    function diffChars(a, b) {
+        const n = a.length, mLen = b.length;
+        if (n * mLen > 250000) return null;
+        const dp = Array.from({ length: n + 1 }, () => new Uint16Array(mLen + 1));
+        for (let i = n - 1; i >= 0; i--) {
+            for (let j = mLen - 1; j >= 0; j--) {
+                dp[i][j] = a[i] === b[j]
+                    ? dp[i + 1][j + 1] + 1
+                    : Math.max(dp[i + 1][j], dp[i][j + 1]);
+            }
+        }
+        const ops = [];
+        let i = 0, j = 0;
+        while (i < n && j < mLen) {
+            if (a[i] === b[j]) { ops.push(['eq', a[i]]); i++; j++; }
+            else if (dp[i + 1][j] >= dp[i][j + 1]) { ops.push(['del', a[i]]); i++; }
+            else { ops.push(['ins', b[j]]); j++; }
+        }
+        while (i < n) ops.push(['del', a[i++]]);
+        while (j < mLen) ops.push(['ins', b[j++]]);
+        return ops;
+    }
+
+    function renderTypeDiff(typedRaw, expectedRaw) {
+        const norm = (s) => String(s || '').normalize('NFC').trim();
+        const typed = norm(typedRaw);
+        const expected = norm(expectedRaw);
+        if (!expected) return '';
+
+        if (typed === expected) {
+            return `<code class="anki-typeans"><span class="typeGood">${escapeHTML(typed)}</span></code>`;
+        }
+
+        const span = (cls, text) => text ? `<span class="${cls}">${escapeHTML(text)}</span>` : '';
+        let typedLine = '';
+        let expectedLine = '';
+        const ops = diffChars(typed, expected);
+        if (!ops) {
+            typedLine = span('typeBad', typed || '(nothing typed)');
+            expectedLine = span('typeMissed', expected);
+        } else {
+            // Coalesce runs so we emit one span per run, not one per character.
+            let tBuf = '', tCls = '', eBuf = '', eCls = '';
+            const flushT = () => { typedLine += span(tCls, tBuf); tBuf = ''; };
+            const flushE = () => { expectedLine += span(eCls, eBuf); eBuf = ''; };
+            for (const [op, ch] of ops) {
+                if (op === 'eq' || op === 'del') {
+                    const cls = op === 'eq' ? 'typeGood' : 'typeBad';
+                    if (cls !== tCls) { flushT(); tCls = cls; }
+                    tBuf += ch;
+                }
+                if (op === 'eq' || op === 'ins') {
+                    const cls = op === 'eq' ? 'typeGood' : 'typeMissed';
+                    if (cls !== eCls) { flushE(); eCls = cls; }
+                    eBuf += ch;
+                }
+            }
+            flushT(); flushE();
+            if (!typed) typedLine = span('typeBad', '(nothing typed)');
+        }
+        return `<code class="anki-typeans">${typedLine}</code>` +
+               '<br><span class="anki-typeans-arrow">⇩</span><br>' +
+               `<code class="anki-typeans">${expectedLine}</code>`;
+    }
+
+    function wireTypeInput() {
+        if (!shadowRoot || !typeInState?.active) return;
+        const input = shadowRoot.getElementById('anki-type-input');
+        if (!input) return;
+        input.addEventListener('keydown', (e) => {
+            // Keep host-page shortcut handlers away from the typing.
+            e.stopPropagation();
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                const btn = shadowRoot.getElementById('anki-show-answer-btn');
+                if (btn && btn.style.display !== 'none') btn.click();
+            }
+        });
+        // In Focus mode the overlay owns the screen — put the caret in the
+        // input so the user can start typing immediately. (Passive cards float
+        // over a page the user may be using; don't steal focus there.)
+        if (isLockdownActive) setTimeout(() => { try { input.focus(); } catch (_) {} }, 80);
+    }
+
+    function createShadowDOM() {
+        console.log("CONTENT: createShadowDOM called.");
+        const existingHost = document.getElementById('anki-review-container-host');
+        if (existingHost) {
+            shadowHost = existingHost;
+            shadowRoot = existingHost.shadowRoot;
+            return;
+        }
+
+        shadowHost = document.createElement('div');
+        shadowHost.id = 'anki-review-container-host';
+        document.body.appendChild(shadowHost);
+        shadowRoot = shadowHost.attachShadow({ mode: 'open' });
+    }
+
+    /**
+     * AnKing Cloze "One by One" port (faithful to AnKing-Note-Types/AnKing template).
+     * Wraps each `.cloze` inside `#anki-answer` into a clickable replacer + hidden content,
+     * and wires N / Shift+N / `,` / click / Alt+click to reveal.
+     * Returns an instance with a dispose() that removes all listeners.
+     */
+    function setupAnkingOneByOne(root, opts = {}) {
+        const hider = opts.hider || (() => '👑');
+        const SEP = "<span class='ank-1by1-sep'> </span>";
+
+        const answerEl = root.getElementById('anki-answer');
+        if (!answerEl) return { dispose: () => {} };
+
+        const hints = [];
+        const questionEl = root.getElementById('anki-question');
+        if (questionEl) {
+            questionEl.querySelectorAll('.cloze').forEach(c => {
+                const inner = c.innerHTML.trim();
+                hints.push((inner === '' || inner === '[...]') ? '' : inner);
+            });
+        }
+
+        const cssId = 'anking-1by1-style';
+        if (!root.getElementById(cssId)) {
+            const s = document.createElement('style');
+            s.id = cssId;
+            s.textContent = `
+                .cloze.one-by-one { cursor: pointer; }
+                .cloze-replacer { cursor: pointer; }
+                .cloze-replacer:hover { opacity: 0.75; }
+                .cloze-hidden { display: none; }
+                .cloze-replacer .ank-1by1-sep { display: none; }
+                #extra.ank-1by1-hidden { display: none; }
+                .cloze.one-by-one {
+                    background: rgba(255, 193, 7, 0.18);
+                    border-radius: 3px;
+                    padding: 0 2px;
+                }
+                .cloze-replacer.cloze-hint { font-style: italic; opacity: 0.85; }
+            `;
+            root.appendChild(s);
+        }
+
+        const clozeElOf = (n) => {
+            while (n && !n.classList?.contains('cloze')) n = n.parentElement;
+            return n;
+        };
+
+        const maybeRevealExtra = () => {
+            if (answerEl.querySelectorAll('.cloze-hidden').length === 0) {
+                const extra = root.getElementById('extra');
+                if (extra) extra.classList.remove('ank-1by1-hidden');
+            }
+        };
+
+        const revealCloze = (cloze) => {
+            const r = cloze.getElementsByClassName('cloze-replacer')[0];
+            const h = cloze.getElementsByClassName('cloze-hidden')[0];
+            if (!r || !h) return;
+            cloze.removeChild(r);
+            cloze.removeChild(h);
+            while (h.firstChild) cloze.appendChild(h.firstChild);
+            maybeRevealExtra();
+        };
+
+        const setRangeEndBefore = (range, node, regex) => {
+            if (node.nodeType === Node.TEXT_NODE) {
+                const m = node.textContent.match(regex);
+                if (m) {
+                    if (m.index === 0) {
+                        let cur = node;
+                        while (cur && !cur.previousSibling) cur = cur.parentElement;
+                        if (!cur) return false;
+                        range.setEndBefore(cur);
+                    } else {
+                        range.setEnd(node, m.index);
+                    }
+                    return true;
+                }
+                return false;
+            }
+            if (node.tagName === 'IMG' || node.tagName === 'MJX-CONTAINER') {
+                range.setEndBefore(node);
+                return true;
+            }
+            for (const child of node.childNodes) {
+                if (setRangeEndBefore(range, child, regex)) return true;
+            }
+            return false;
+        };
+
+        const revealClozeWord = (cloze) => {
+            const r = cloze.getElementsByClassName('cloze-replacer')[0];
+            const h = cloze.getElementsByClassName('cloze-hidden')[0];
+            if (!r || !h) return;
+
+            // Extract leading whitespace
+            let range = document.createRange();
+            range.setStart(h, 0);
+            if (!setRangeEndBefore(range, h, /\S/)) range.setEnd(h, h.childNodes.length);
+            cloze.insertBefore(range.extractContents(), r);
+
+            // Extract first word
+            range = document.createRange();
+            range.setStart(h, 0);
+            const more = setRangeEndBefore(range, h, /\s/);
+            if (!more) range.setEnd(h, h.childNodes.length);
+            cloze.insertBefore(range.extractContents(), r);
+
+            if (!more) {
+                cloze.removeChild(r);
+                cloze.removeChild(h);
+                maybeRevealExtra();
+                return;
+            }
+            r.innerHTML = hider(h) + SEP;
+            r.classList.remove('cloze-hint');
+        };
+
+        const onClozeClick = (ev) => {
+            const cloze = clozeElOf(ev.currentTarget);
+            if (!cloze) return;
+            if (!ev.altKey) revealCloze(cloze);
+            else revealClozeWord(cloze);
+            ev.stopPropagation();
+            ev.preventDefault();
+        };
+
+        const wrapped = [];
+
+        const hideAllCloze = (initial) => {
+            const clozes = answerEl.querySelectorAll('.cloze');
+            let i = 0;
+            clozes.forEach(cloze => {
+                if (cloze.getElementsByClassName('cloze-hidden')[0]) revealCloze(cloze);
+                if (cloze.offsetWidth === 0) return;
+
+                const r = document.createElement('span');
+                const h = document.createElement('span');
+                r.classList.add('cloze-replacer');
+                h.classList.add('cloze-hidden');
+                while (cloze.firstChild) h.appendChild(cloze.firstChild);
+                cloze.appendChild(r);
+                cloze.appendChild(h);
+
+                if (hints[i]) {
+                    r.classList.add('cloze-hint');
+                    r.innerHTML = hints[i] + SEP;
+                } else {
+                    r.innerHTML = hider(h) + SEP;
+                }
+                i++;
+
+                if (initial) {
+                    cloze.addEventListener('click', onClozeClick);
+                    cloze.addEventListener('touchend', onClozeClick);
+                    cloze.classList.add('one-by-one');
+                    wrapped.push(cloze);
+                }
+            });
+            const extra = root.getElementById('extra');
+            if (extra) extra.classList.add('ank-1by1-hidden');
+        };
+
+        const revealNext = (mode = 'cloze') => {
+            const next = answerEl.querySelector('.cloze-hidden');
+            if (!next) return;
+            const cloze = clozeElOf(next);
+            if (!cloze) return;
+            if (mode === 'word') revealClozeWord(cloze);
+            else revealCloze(cloze);
+        };
+
+        const toggleAll = () => {
+            const hidden = answerEl.querySelectorAll('.cloze-hidden');
+            if (hidden.length > 0) {
+                hidden.forEach(el => {
+                    const c = clozeElOf(el);
+                    if (c) revealCloze(c);
+                });
+            } else {
+                hideAllCloze(false);
+            }
+        };
+
+        hideAllCloze(true);
+
+        const onKey = (e) => {
+            if (!answerEl || answerEl.style.display === 'none') return;
+            if (isEditableTarget(eventTarget(e)) || isFieldEditorOpen()) return;
+            const k = e.key?.toLowerCase();
+            if (k === 'n' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                if (e.shiftKey) revealNext('word');
+                else            revealNext('cloze');
+                e.preventDefault();
+                e.stopPropagation();
+            } else if (e.key === ',' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+                toggleAll();
+                e.preventDefault();
+                e.stopPropagation();
+            }
+        };
+        document.addEventListener('keydown', onKey, true);
+
+        return {
+            revealNext,
+            toggleAll,
+            hideAll: () => hideAllCloze(false),
+            dispose: () => {
+                document.removeEventListener('keydown', onKey, true);
+                wrapped.forEach(c => {
+                    c.removeEventListener('click', onClozeClick);
+                    c.removeEventListener('touchend', onClozeClick);
+                });
+            },
+        };
+    }
+
+    async function maybeStartOneByOne() {
+        if (!shadowRoot) return;
+        const answerEl = shadowRoot.getElementById('anki-answer');
+        if (!answerEl) return;
+
+        // chrome.storage rejects with "Extension context invalidated" if the
+        // extension was reloaded while this content script is still alive.
+        // Treat it as "feature off" instead of letting it bubble up and break
+        // the rest of showCard's flow.
+        let oneByOneCloze;
+        try {
+            ({ oneByOneCloze } = await chrome.storage.local.get('oneByOneCloze'));
+        } catch (e) {
+            console.warn('CONTENT: storage unavailable (context invalidated?) — skipping 1-by-1');
+            return;
+        }
+        if (!oneByOneCloze) return;
+
+        // AnKing per-note opt-out: marker present but empty → respect it
+        const marker = answerEl.querySelector('#one-by-one');
+        if (marker && marker.textContent.trim() === '') return;
+
+        if (!answerEl.querySelector('.cloze')) return;
+
+        if (oneByOneInstance) {
+            oneByOneInstance.dispose();
+            oneByOneInstance = null;
+        }
+        oneByOneInstance = setupAnkingOneByOne(shadowRoot);
+
+        const hideBtn = shadowRoot.getElementById('anki-hide-all-btn');
+        if (hideBtn) {
+            hideBtn.style.display = 'inline-block';
+            hideBtn.onclick = (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                oneByOneInstance?.hideAll();
+            };
+        }
+    }
+
+    // ---- showCard helpers -----------------------------------------------
+    // Each function below was inlined inside showCard until it grew to 500+
+    // lines. They close over module-level state (shadowHost, shadowRoot,
+    // cardState, isLockdownActive) where it'd be tedious to thread through.
+
+    function buildInternalCSS(theme, lockdown, state, darkMode, cardCSS, forceTextColor) {
+        return `
+            :host { all: initial; }
+            #anki-review-container {
+                position: relative;
+                opacity: 0;
+                transition: opacity 0.2s ease-in;
+                width: ${lockdown ? '90vw' : (state.width + 'px')};
+                height: ${lockdown ? '90vh' : (state.height + 'px')};
+                max-width: ${lockdown ? '900px' : 'calc(100vw - 20px)'};
+                max-height: ${lockdown ? '90vh' : 'calc(100vh - 20px)'};
+                min-width: min(300px, 100vw);
+                min-height: min(200px, 100vh);
+                background-color: ${theme.bg};
+                color: ${theme.text};
+                border: ${lockdown ? 'none' : theme.border};
+                border-radius: 12px;
+                box-shadow: ${lockdown ? '0 20px 50px rgba(0,0,0,0.5)' : theme.shadow};
+                font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+                display: flex;
+                flex-direction: column;
+                overflow: hidden;
+                text-align: left;
+                font-size: 16px;
+            }
+            .card-loaded { opacity: 1 !important; }
+
+            .drag-header {
+                height: 24px;
+                background: #e0e0e0;
+                cursor: move;
+                display: flex;
+                justify-content: center;
+                align-items: center;
+                border-bottom: 1px solid #d0d0d0;
+                flex-shrink: 0;
+            }
+            .drag-grip { width: 40px; height: 4px; background: #bbb; border-radius: 2px; }
+            .drag-header:hover { background: #d0d0d0; }
+
+            .resize-handle-bl {
+                position: absolute; bottom: 0; left: 0;
+                width: 15px; height: 15px; cursor: sw-resize; z-index: 100;
+            }
+            .resize-handle-br {
+                position: absolute; bottom: 0; right: 0;
+                width: 15px; height: 15px; cursor: se-resize; z-index: 100;
+            }
+
+            /* Image Occlusion Enhanced */
+            #io-wrapper { position: relative; max-width: 100%; display: inline-block; }
+            #io-original { position: relative; display: block !important; max-width: 100%; }
+            #io-original img { visibility: visible !important; display: block !important; max-width: 100% !important; height: auto !important; }
+            #io-overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; }
+            #io-overlay img { max-width: 100%; height: auto; }
+
+            /* Lockdown / Focus theme */
+            .lockdown-progress-container {
+                position: absolute; top: 0; left: 0; right: 0;
+                height: 4px; background-color: #f0f0f0; z-index: 20;
+            }
+            .lockdown-progress-fill {
+                height: 100%; background: #2e2e2e; width: 0%;
+                transition: width 0.4s ease;
+                box-shadow: 0 0 10px rgba(0,0,0,0.1);
+            }
+            .lockdown-header {
+                display: flex; justify-content: space-between; align-items: center;
+                padding: 18px 20px 0 20px; margin-bottom: 5px;
+            }
+            .lockdown-label {
+                font-size: 10px; font-weight: 700; letter-spacing: 1.2px;
+                text-transform: uppercase; color: #9b9a97;
+                display: flex; align-items: center; gap: 6px;
+            }
+            .lockdown-label::before {
+                content: ''; display: block;
+                width: 6px; height: 6px;
+                background: #d44c47; border-radius: 50%;
+            }
+            .lockdown-counter {
+                font-size: 11px; font-weight: 600; color: #37352f;
+                background: #f1f1ef; padding: 4px 8px; border-radius: 4px;
+            }
+
+            .anki-card-content {
+                background-color: transparent;
+                color: ${theme.text};
+                padding: 20px;
+                overflow-y: auto;
+                flex-grow: 1;
+            }
+            ${forceTextColor ? `
+            /* Dark theme + a note type WITHOUT night_mode support: its day
+               palette would be unreadable on our dark card, so flatten text to
+               the theme color (legacy behavior). Note types that ship
+               night_mode styles render with their own palette instead — the
+               card looks like it does in Anki. */
+            .anki-card-content p, .anki-card-content div, .anki-card-content span {
+                color: ${theme.text} !important;
+            }` : ''}
+            /* Anki separates question and answer with <hr id=answer>; give it
+               a subtle default (a note type that styles hr itself wins). */
+            .anki-card-content hr {
+                border: none;
+                border-top: 1px solid ${darkMode ? '#454545' : '#dedede'};
+                margin: 14px 0;
+            }
+            .anki-card-content img { max-width: 100%; height: auto; display: block; margin: 10px auto; }
+
+            .anki-card-controls {
+                padding: 15px;
+                background-color: ${theme.controlsBg};
+                border-top: 1px solid ${theme.controlsBorder};
+                display: flex;
+                justify-content: center;
+                gap: 12px;
+                flex-shrink: 0;
+            }
+            #anki-answer-buttons { display: none; gap: 8px; }
+            .anki-card-controls button {
+                padding: 10px 20px;
+                border: 1px solid ${theme.btnBorder};
+                border-radius: 6px;
+                background-color: ${theme.btnBg};
+                color: ${theme.btnText};
+                cursor: pointer;
+                font-weight: 600;
+            }
+            .hide-all-btn,
+            .io-control-btn {
+                position: absolute;
+                z-index: 5;
+                padding: 6px 12px;
+                font-size: 12px;
+                font-weight: 500;
+                border: 1px solid ${theme.btnBorder};
+                border-radius: 6px;
+                background-color: ${theme.btnBg};
+                color: ${theme.btnText};
+                cursor: pointer;
+                opacity: 0.85;
+                box-shadow: 0 2px 6px rgba(0,0,0,0.12);
+                transition: opacity 0.15s ease, transform 0.15s ease;
+            }
+            .hide-all-btn:hover,
+            .io-control-btn:hover { opacity: 1; transform: translateY(-1px); }
+
+            /* Shifted left of the ✏️ corner button so cloze one-by-one cards
+               (which show Hide All) don't stack the two on top of each other. */
+            .hide-all-btn { bottom: 78px; right: 46px; }
+            .io-reveal-answer { bottom: 118px; left: 14px; }
+            .io-reveal-all    { bottom: 78px;  left: 14px; }
+
+            #anki-queue-status {
+                position: absolute; top: 12px; right: 16px;
+                background-color: rgba(0, 0, 0, 0.6);
+                color: white;
+                padding: 4px 10px; border-radius: 12px;
+                font-size: 12px; font-weight: 500; display: none;
+            }
+            .anki-audio-button {
+                display: inline-flex; align-items: center; justify-content: center;
+                padding: 6px 12px; font-size: 14px; background-color: #007bff;
+                color: white;
+                border: none; border-radius: 4px; cursor: pointer; margin: 5px;
+            }
+            .anki-audio-button:hover { background-color: #0056b3; }
+
+            /* Fixed-height single row. Horizontal scroll when many tags so
+               the strip never eats more than ~28px of vertical space. */
+            .anki-tag-strip {
+                flex-shrink: 0;
+                display: flex; gap: 6px;
+                padding: 4px 12px;
+                height: 28px;
+                box-sizing: border-box;
+                background-color: ${theme.controlsBg};
+                border-top: 1px solid ${theme.controlsBorder};
+                overflow-x: auto;
+                overflow-y: hidden;
+                white-space: nowrap;
+                align-items: center;
+                scrollbar-width: thin;
+                scrollbar-color: ${darkMode ? 'rgba(255,255,255,0.15) transparent' : 'rgba(0,0,0,0.18) transparent'};
+            }
+            .anki-tag-strip::-webkit-scrollbar { height: 4px; }
+            .anki-tag-strip::-webkit-scrollbar-track { background: transparent; }
+            .anki-tag-strip::-webkit-scrollbar-thumb {
+                background: ${darkMode ? 'rgba(255,255,255,0.15)' : 'rgba(0,0,0,0.18)'};
+                border-radius: 2px;
+            }
+            .anki-tag-chip {
+                flex-shrink: 0;
+                font-size: 11px;
+                font-weight: 500;
+                line-height: 1.4;
+                padding: 2px 8px;
+                border-radius: 999px;
+                background-color: ${darkMode ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.05)'};
+                color: ${theme.text};
+                opacity: 0.85;
+                /* Cap width + ellipsize so a long leaf (or a non-hierarchical
+                   tag) can never blow the single-row strip out to a mile wide. */
+                max-width: 22ch;
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+                cursor: default;
+            }
+
+            .lockdown-pause-btn {
+                font-size: 11px; font-weight: 600;
+                padding: 4px 10px;
+                border: 1px solid #d0d0d0;
+                border-radius: 4px;
+                background: white; color: #37352f;
+                cursor: pointer;
+                transition: opacity 0.15s ease;
+            }
+            .lockdown-pause-btn:hover:not(:disabled) { background: #f1f1ef; }
+            .lockdown-pause-btn:disabled {
+                opacity: 0.4; cursor: not-allowed;
+            }
+
+            /* Type-in-the-answer ({{type:...}}) */
+            .anki-type-input {
+                display: block;
+                width: min(420px, 92%);
+                margin: 14px auto 6px;
+                padding: 9px 12px;
+                font-size: 16px;
+                font-family: inherit;
+                color: ${theme.text};
+                background: ${theme.btnBg};
+                border: 1px solid ${theme.btnBorder};
+                border-radius: 6px;
+                box-sizing: border-box;
+            }
+            .anki-type-input:focus { outline: none; border-color: #2196F3; }
+            .anki-type-diff { text-align: center; margin: 10px 0; }
+            .anki-typeans {
+                display: inline-block;
+                font-family: ui-monospace, Menlo, Consolas, monospace;
+                font-size: 15px;
+                padding: 2px 4px;
+                border-radius: 4px;
+                white-space: pre-wrap;
+                word-break: break-word;
+            }
+            .anki-typeans-arrow { opacity: 0.5; }
+            .typeGood   { background: ${darkMode ? '#2e5b28' : '#ade0a6'}; color: ${darkMode ? '#d9f0d4' : '#1c3018'}; border-radius: 2px; }
+            .typeBad    { background: ${darkMode ? '#6b2521' : '#f2b7b3'}; color: ${darkMode ? '#f6d9d7' : '#3d100d'}; border-radius: 2px; text-decoration: line-through; }
+            .typeMissed { background: ${darkMode ? '#4a4a4a' : '#e0e0e0'}; color: ${darkMode ? '#e6e6e6' : '#333'}; border-radius: 2px; }
+
+            /* In-session field editor */
+            #anki-field-editor {
+                position: absolute;
+                inset: 0;
+                z-index: 40;
+                background: ${theme.bg};
+                overflow-y: auto;
+            }
+            .afe-inner { padding: 20px 22px 26px; }
+            .afe-title { font-weight: 600; font-size: 15px; color: ${theme.text}; margin-bottom: 4px; }
+            .afe-hint { font-weight: 400; font-size: 11px; opacity: 0.6; }
+            .afe-label {
+                display: block; margin: 12px 0 4px;
+                font-size: 10px; font-weight: 700; letter-spacing: 0.8px;
+                text-transform: uppercase; color: ${theme.text}; opacity: 0.65;
+            }
+            .afe-field {
+                width: 100%; box-sizing: border-box; resize: vertical;
+                font: 13px ui-monospace, Menlo, Consolas, monospace;
+                color: ${theme.text}; background: ${theme.btnBg};
+                border: 1px solid ${theme.btnBorder}; border-radius: 6px;
+                padding: 8px 10px;
+            }
+            .afe-field:focus { outline: none; border-color: #2196F3; }
+            .afe-actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 16px; }
+            .afe-actions button {
+                padding: 8px 16px; border-radius: 6px; cursor: pointer; font-weight: 600;
+                border: 1px solid ${theme.btnBorder}; background: ${theme.btnBg}; color: ${theme.btnText};
+            }
+            #afe-save { background: #2e7d32; border-color: #2e7d32; color: white; }
+            #afe-status { margin-top: 10px; font-size: 12px; color: ${theme.text}; opacity: 0.85; min-height: 16px; }
+
+            /* ✏️ floats in the card's bottom-right corner, inside the content
+               box and above the controls bar (78px clears it — same anchor the
+               Hide All button uses). */
+            .edit-card-btn {
+                position: absolute;
+                bottom: 78px; right: 12px;
+                background: none; border: none;
+                font-size: 16px; line-height: 1;
+                cursor: pointer; padding: 4px;
+                opacity: 0.5; z-index: 10;
+                transition: opacity 0.15s ease;
+            }
+            .edit-card-btn:hover { opacity: 1; }
+
+            .card img {
+                max-width: 100%;
+                max-height: calc(85vh - 150px);
+                object-fit: contain;
+                display: block;
+                margin: 10px auto;
+            }
+            .close-card-btn {
+                position: absolute; top: 28px; right: 10px; left: auto;
+                background: none; border: none; color: #aaa;
+                font-size: 20px; cursor: pointer; padding: 4px;
+                line-height: 1; z-index: 10;
+            }
+            .close-card-btn:hover { color: #555; }
+
+            ${darkMode ? `
+            .anki-card-content img { opacity: 0.9; border-radius: 4px; }
+            /* Image-occlusion masks must stay fully opaque — the dim rule above
+               would otherwise make masks see-through and reveal the answer. */
+            .anki-card-content #io-overlay img,
+            .anki-card-content #io-original img,
+            .anki-card-content #io-overlay svg,
+            .anki-card-content #io-overlay rect,
+            .anki-card-content .io-overlay img {
+                opacity: 1 !important;
+                border-radius: 0 !important;
+            }
+            ` : ''}
+
+            ${cardCSS}
+        `;
+    }
+
+    // Escape a value for safe interpolation into innerHTML. Card question/answer
+    // HTML is rendered as-is on purpose, but bare values like deck names and tags
+    // must be escaped so a stray '<' can't break — or inject into — the markup.
+    function escapeHTML(s) {
+        return String(s).replace(/[&<>"']/g, c =>
+            ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+    }
+
+    // AnKing / AnkiHub decks (e.g. the MCAT deck) use deeply nested tags like
+    // "##AK_MCAT_v2::#Kaplan::Biochemistry::Ch-08-Biological-Membranes". The old
+    // strip rendered each FULL path as a pill, which buried the only useful part
+    // — the leaf — off the right edge, and the '#' we prepended doubled up on
+    // tags that already begin with a sigil (# ## $ ! ^). Show just the leaf as
+    // the label and keep the full path in the tooltip.
+    function tagLeaf(tag) {
+        const parts = String(tag).split('::').filter(Boolean);
+        return parts.length ? parts[parts.length - 1] : String(tag);
+    }
+    function buildTagStripHTML(tags) {
+        if (!Array.isArray(tags) || tags.length === 0) return '';
+        const chips = tags.map(t => {
+            const leaf = tagLeaf(t);
+            const prefix = /^[#$!^]/.test(leaf) ? '' : '#'; // don't double an existing sigil
+            return `<span class="anki-tag-chip" title="${escapeHTML(t)}">${prefix}${escapeHTML(leaf)}</span>`;
+        }).join('');
+        return `<div class="anki-tag-strip">${chips}</div>`;
+    }
+
+    function buildContainerHTML(processedQuestion, processedAnswer, card, cardClasses, showTags) {
+        const tags = card.tags;
+        return `
+            <div id="anki-review-container">
+                ${!isLockdownActive ? `
+                    <div class="drag-header" id="drag-header"><div class="drag-grip"></div></div>
+                    <div class="resize-handle-bl" id="resize-bl"></div>
+                    <div class="resize-handle-br" id="resize-br"></div>
+                ` : ''}
+
+                <button id="anki-close-btn" class="close-card-btn" title="Close">×</button>
+                <button id="anki-edit-btn" class="edit-card-btn" title="Edit this card's fields — E (fix typos without leaving the session)">✏️</button>
+                ${isLockdownActive ? `
+                    <div class="lockdown-progress-container">
+                        <div id="lockdown-progress-fill" class="lockdown-progress-fill"></div>
+                    </div>
+                    <div class="lockdown-header">
+                        <div class="lockdown-label">Focus Mode</div>
+                        <div style="display:flex; gap:8px; align-items:center;">
+                            <button id="anki-lockdown-pause-btn" class="lockdown-pause-btn" title="Give yourself a 15-second break (one-time use)">⏸ 15s</button>
+                            <div id="lockdown-status-text" class="lockdown-counter">-- / --</div>
+                        </div>
+                    </div>
+                ` : ''}
+
+                <div id="anki-queue-status"></div>
+
+                <div class="anki-card-content ${cardClasses}">
+                    <div id="anki-question">${processedQuestion}</div>
+                    <div id="anki-answer" style="display: none;">${processedAnswer}</div>
+                </div>
+
+                <button id="anki-hide-all-btn" class="hide-all-btn" style="display: none;" title="Re-hide all revealed clozes">↺ Hide All</button>
+                <button id="anki-io-reveal-answer" class="io-control-btn io-reveal-answer" style="display: none;" title="Reveal only the mask this card is testing">👁 Reveal Answer</button>
+                <button id="anki-io-reveal-all" class="io-control-btn io-reveal-all" style="display: none;" title="Reveal every mask on the image">👁 Reveal All</button>
+
+                ${showTags ? buildTagStripHTML(tags) : ''}
+
+                <div class="anki-card-controls">
+                    <button id="anki-show-answer-btn">Show Answer <span style="opacity:0.5; font-weight:400; font-size:12px; margin-left:5px;">(Space)</span></button>
+                    <div id="anki-answer-buttons">
+                        <button data-ease="1" style="border-bottom: 3px solid #FF5252">Again (1)</button>
+                        <button data-ease="2" style="border-bottom: 3px solid #FFAB40">Hard (2)</button>
+                        <button data-ease="3" style="border-bottom: 3px solid #4CAF50">Good (3)</button>
+                        <button data-ease="4" style="border-bottom: 3px solid #2196F3">Easy (4)</button>
+                    </div>
+                </div>
+            </div>
+        `;
+    }
+
+    function applyShadowHostPosition() {
+        if (isLockdownActive) {
+            shadowHost.style.cssText = `
+                position: fixed !important;
+                top: 0 !important; left: 0 !important;
+                width: 100vw !important;
+                height: 100vh !important;
+                z-index: 2147483647 !important;
+                display: flex !important;
+                align-items: center !important;
+                justify-content: center !important;
+                background: rgba(0, 0, 0, 0.85) !important;
+                backdrop-filter: blur(10px) !important;
+            `;
+            return;
+        }
+
+        // Passive mode: clamp saved coords to viewport so a smaller window
+        // doesn't strand the card off-screen.
+        const margin = 10;
+        const w = cardState.width || 400;
+        const h = cardState.height || 300;
+        const maxTop = Math.max(margin, window.innerHeight - h - margin);
+        const maxLeft = Math.max(margin, window.innerWidth - w - margin);
+
+        const top = cardState.top !== null
+            ? `${Math.max(margin, Math.min(cardState.top, maxTop))}px`
+            : 'auto';
+        const left = cardState.left !== null
+            ? `${Math.max(margin, Math.min(cardState.left, maxLeft))}px`
+            : 'auto';
+
+        // First-run default: bottom-right.
+        const bottom = cardState.top === null ? '20px' : 'auto';
+        const right = cardState.left === null ? '20px' : 'auto';
+
+        shadowHost.style.cssText = `
+            position: fixed;
+            top: ${top};
+            left: ${left};
+            bottom: ${bottom};
+            right: ${right};
+            z-index: 2147483647;
+            display: block;
+        `;
+    }
+
+    function wireDragAndResize() {
+        if (isLockdownActive) return;
+        const container = shadowRoot.getElementById('anki-review-container');
+        const header = shadowRoot.getElementById('drag-header');
+        if (!container || !header) return;
+
+        const saveState = () => {
+            const rect = shadowHost.getBoundingClientRect();
+            cardState = {
+                top: rect.top,
+                left: rect.left,
+                width: container.offsetWidth,
+                height: container.offsetHeight,
+            };
+            chrome.storage.local.set({ ankiCardState: cardState });
+        };
+
+        // Dragging via the top header
+        header.addEventListener('mousedown', (e) => {
+            e.preventDefault();
+            const startX = e.clientX;
+            const startY = e.clientY;
+            const rect = shadowHost.getBoundingClientRect();
+
+            shadowHost.style.bottom = 'auto';
+            shadowHost.style.right = 'auto';
+            shadowHost.style.left = rect.left + 'px';
+            shadowHost.style.top = rect.top + 'px';
+
+            const onMouseMove = (ev) => {
+                // Clamp to current viewport so the card can't be dragged off-screen
+                // (matters most in split-screen / small windows).
+                const margin = 10;
+                const w = container.offsetWidth;
+                const h = container.offsetHeight;
+                const maxLeft = Math.max(margin, window.innerWidth - w - margin);
+                const maxTop = Math.max(margin, window.innerHeight - h - margin);
+                const newLeft = Math.max(margin, Math.min(rect.left + ev.clientX - startX, maxLeft));
+                const newTop = Math.max(margin, Math.min(rect.top + ev.clientY - startY, maxTop));
+                shadowHost.style.left = newLeft + 'px';
+                shadowHost.style.top = newTop + 'px';
+            };
+            const onMouseUp = () => {
+                window.removeEventListener('mousemove', onMouseMove);
+                window.removeEventListener('mouseup', onMouseUp);
+                saveState();
+            };
+            window.addEventListener('mousemove', onMouseMove);
+            window.addEventListener('mouseup', onMouseUp);
+        });
+
+        const setupResize = (handleId, isBottomLeft) => {
+            const handle = shadowRoot.getElementById(handleId);
+            if (!handle) return;
+            handle.addEventListener('mousedown', (e) => {
+                e.preventDefault();
+                const startX = e.clientX;
+                const startY = e.clientY;
+                const startW = container.offsetWidth;
+                const startH = container.offsetHeight;
+                const rect = shadowHost.getBoundingClientRect();
+
+                shadowHost.style.bottom = 'auto';
+                shadowHost.style.right = 'auto';
+                shadowHost.style.left = rect.left + 'px';
+                shadowHost.style.top = rect.top + 'px';
+
+                const onMouseMove = (ev) => {
+                    container.style.height = Math.max(200, startH + (ev.clientY - startY)) + 'px';
+                    if (isBottomLeft) {
+                        const newWidth = Math.max(300, startW + (startX - ev.clientX));
+                        container.style.width = newWidth + 'px';
+                        shadowHost.style.left = (rect.left - (newWidth - startW)) + 'px';
+                    } else {
+                        container.style.width = Math.max(300, startW + (ev.clientX - startX)) + 'px';
+                    }
+                };
+                const onMouseUp = () => {
+                    window.removeEventListener('mousemove', onMouseMove);
+                    window.removeEventListener('mouseup', onMouseUp);
+                    saveState();
+                };
+                window.addEventListener('mousemove', onMouseMove);
+                window.addEventListener('mouseup', onMouseUp);
+            });
+        };
+
+        setupResize('resize-bl', true);
+        setupResize('resize-br', false);
+    }
+
+    // Wire up Image-Occlusion controls. Detects IO cards (presence of #io-overlay)
+    // and shows up to two custom buttons:
+    //   • Reveal Answer — hides only the .qshape rect(s) so the answer shows.
+    //                     ONLY shown when we can actually identify the active
+    //                     shape inline. If the overlay is an <img> (IO Enhanced)
+    //                     or the template doesn't use the .qshape convention,
+    //                     this button stays hidden — falling back to "hide the
+    //                     entire overlay" would just duplicate Reveal All.
+    //   • Reveal All    — toggles the entire overlay (works for both inline-SVG
+    //                     and <img>-based overlays). Always shown on IO cards.
+    // Anki's own #io-revl-btn (if present) is repointed to the Reveal All path.
+    function wireImageOcclusionControls() {
+        if (!shadowRoot) return;
+        const revealAnswerBtn = shadowRoot.getElementById('anki-io-reveal-answer');
+        const revealAllBtn = shadowRoot.getElementById('anki-io-reveal-all');
+        if (!revealAnswerBtn || !revealAllBtn) return;
+
+        // Both question and answer can have their own #io-overlay. After "Show
+        // Answer" the question is display:none, but getElementById still finds
+        // it first — so toggles silently target a hidden node. Scope to the
+        // currently visible side instead.
+        const questionEl = shadowRoot.getElementById('anki-question');
+        const answerEl = shadowRoot.getElementById('anki-answer');
+        const answerVisible = answerEl && answerEl.style.display !== 'none';
+        const activeSide = answerVisible ? answerEl : questionEl;
+        const overlay = activeSide
+            ? (activeSide.querySelector('#io-overlay') || activeSide.querySelector('.io-overlay'))
+            : null;
+
+        if (!overlay) {
+            // Not an IO card (or this side has no overlay). Hide buttons so
+            // they don't sit there doing nothing.
+            revealAnswerBtn.style.display = 'none';
+            revealAllBtn.style.display = 'none';
+            return;
+        }
+
+        // Try a few selectors that cover IO Enhanced + Anki built-in IO conventions.
+        const findActiveShapes = () => {
+            const sels = [
+                '#qshape',
+                '.qshape',
+                '[class~="qshape"]',
+                '.active',
+                '.image-occlusion-active',
+            ];
+            for (const sel of sels) {
+                const found = overlay.querySelectorAll(sel);
+                if (found.length > 0) return Array.from(found);
+            }
+            return [];
+        };
+
+        const setOverlayHidden = (hidden) => {
+            overlay.style.opacity = hidden ? '0' : '';
+            overlay.style.visibility = hidden ? 'hidden' : '';
+            // display:none on SVG can break layout calc, so we use opacity+visibility
+            // for the overlay container, but force the inner <g> too as belt-and-suspenders.
+            const svgGroup = overlay.querySelector('g');
+            if (svgGroup) svgGroup.style.display = hidden ? 'none' : '';
+        };
+
+        // Reveal All is always available — works for both inline-SVG and <img> overlays.
+        revealAllBtn.style.display = 'inline-block';
+
+        // Reveal Answer only appears when there's a specific active shape we can target.
+        const activeShapes = findActiveShapes();
+        if (activeShapes.length > 0) {
+            revealAnswerBtn.style.display = 'inline-block';
+            revealAnswerBtn.textContent = '👁 Reveal Answer';
+        } else {
+            // Explicit hide: this re-runs after Show Answer, where the answer
+            // side usually has no .qshape; leaving the previous state would
+            // show a button that does nothing.
+            revealAnswerBtn.style.display = 'none';
+            console.log('CONTENT: IO card detected but no active shape found (qshape/active class). ' +
+                        'Reveal Answer hidden — use Reveal All. Overlay sample:',
+                        overlay.innerHTML.slice(0, 250));
+        }
+        // Reset Reveal All label too, since we re-wire across sides.
+        revealAllBtn.textContent = '👁 Reveal All';
+
+        let answerToggled = false;
+        let allToggled = false;
+
+        revealAnswerBtn.onclick = (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const shapes = findActiveShapes();
+            if (shapes.length === 0) return; // defensive: button shouldn't be visible without shapes
+            answerToggled = !answerToggled;
+            shapes.forEach(s => {
+                s.style.opacity = answerToggled ? '0' : '';
+                s.style.visibility = answerToggled ? 'hidden' : '';
+            });
+            revealAnswerBtn.textContent = answerToggled ? '🙈 Hide Answer' : '👁 Reveal Answer';
+        };
+
+        revealAllBtn.onclick = (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            allToggled = !allToggled;
+            setOverlayHidden(allToggled);
+            revealAllBtn.textContent = allToggled ? '🙈 Hide All' : '👁 Reveal All';
+        };
+
+        // Repoint Anki's own Toggle Mask button (if the template includes one)
+        // at our Reveal All path so it actually does something.
+        shadowRoot.querySelectorAll('#io-revl-btn, .io-revl-btn').forEach(btn => {
+            btn.removeAttribute('onclick');
+            btn.onclick = null;
+            const fresh = btn.cloneNode(true);
+            btn.parentNode.replaceChild(fresh, btn);
+            fresh.addEventListener('click', (ev) => {
+                ev.preventDefault();
+                ev.stopPropagation();
+                revealAllBtn.click();
+            });
+        });
+    }
+
+    /**
+     * MODIFIED - The persistent <audio> player has been REMOVED as it is no longer needed.
+     */
+    async function showCard(card, queueSize) { // Make this async!
+        console.log("CONTENT: showCard called...");
+        if (oneByOneInstance) {
+            oneByOneInstance.dispose();
+            oneByOneInstance = null;
+        }
+        if (!shadowHost) createShadowDOM();
+
+        // 1. Fetch display preferences
+        const { darkMode, noteTypeCardCss, showCardTags } =
+            await chrome.storage.local.get(['darkMode', 'noteTypeCardCss', 'showCardTags']);
+
+        // 2. Define Colors based on mode (Notion Colors)
+        const theme = darkMode ? {
+            bg: '#252525',         // Card Background
+            text: '#d4d4d4',       // Main Text
+            border: '1px solid #2f2f2f',
+            shadow: '0 10px 30px rgba(0,0,0,0.5)',
+            controlsBg: '#2f2f2f', // Bottom bar background
+            controlsBorder: '#3f3f3f',
+            btnBg: '#3f3f3f',
+            btnText: '#e0e0e0',
+            btnBorder: '#505050'
+        } : {
+            bg: '#f9f9f9',
+            text: '#212121',
+            border: '1px solid #ccc',
+            shadow: '0 4px 12px rgba(0,0,0,0.15)',
+            controlsBg: '#f5f5f5',
+            controlsBorder: '#e0e0e0',
+            btnBg: 'white',
+            btnText: '#333',
+            btnBorder: '#ddd'
+        };
+
+        // Text-level template styles (cloze colors, highlights, bolds) always
+        // apply — in both themes — because we no longer flatten text colors
+        // (except dark mode + a note type with no night_mode support, whose
+        // day palette would be unreadable on our dark card).
+        //
+        // The `.card` class activation — the note type's own fonts, centering
+        // and BACKGROUNDS, like inside Anki — is opt-in via the
+        // "noteTypeCardCss" setting, since template backgrounds clash with the
+        // extension's card look.
+        const nightCapable = /night_?mode/i.test(card.css || '');
+        const cardClasses = noteTypeCardCss === true
+            ? (darkMode ? (nightCapable ? 'card night_mode nightMode' : '') : 'card')
+            : '';
+        const forceTextColor = darkMode && !nightCapable;
+        const internalCSS = buildInternalCSS(theme, isLockdownActive, cardState, darkMode, card.css, forceTextColor);
+
+        let processedQuestion = processCardMedia(card.question, card);
+        let processedAnswer = processCardMedia(card.answer, card);
+
+        // {{type:...}} support: swap the [[type:Field]] marker for a real
+        // input (question) and a diff placeholder (answer).
+        const typing = prepareTypeIn(card, processedQuestion, processedAnswer);
+        processedQuestion = typing.question;
+        processedAnswer = typing.answer;
+        typeInState = typing.state;
+
+        shadowRoot.innerHTML = `
+            <style>${internalCSS}</style>
+            ${buildContainerHTML(processedQuestion, processedAnswer, card, cardClasses, showCardTags === true)}
+        `;
+        currentCard = card;
+
+        wireImageOcclusionControls();
+        wireTypeInput();
+
+        // Fade the card in once images are loaded (avoids a layout flash). But
+        // on a freshly-navigated page (blacklist sessions) an image load can
+        // stall and never fire onload/onerror, which would strand the card at
+        // opacity:0 until the tab is re-focused. So we reveal after the images
+        // OR a short timeout, whichever wins. This is the "overlay shows but no
+        // card visible" fix.
+        const images = shadowRoot.querySelectorAll('img');
+        const imagePromises = Array.from(images).map(img => {
+            if (img.complete) return Promise.resolve();
+            return new Promise(resolve => {
+                img.onload = resolve;
+                img.onerror = resolve;
+            });
+        });
+        const revealCard = () => {
+            const container = shadowRoot.getElementById('anki-review-container');
+            if (container) container.classList.add('card-loaded');
+        };
+        Promise.race([
+            Promise.all(imagePromises),
+            new Promise(resolve => setTimeout(resolve, 600)),
+        ]).then(revealCard);
+
+        applyShadowHostPosition();
+        wireDragAndResize();
+
+        // A re-render (tab switch, card-follows-you) must not cut a running
+        // 15s pause short — re-hide until the stored deadline passes.
+        if (isLockdownActive) applyPauseIfActive();
+
+        // Initialize progress bar immediately
+        if (isLockdownActive) {
+            chrome.storage.local.get(['lockdownCardsCompleted', 'lockdownTotalCards'], (data) => {
+                const completed = data.lockdownCardsCompleted || 0;
+                const total = data.lockdownTotalCards || 5;
+                updateLockdownProgress(completed, total);
+            });
+        }
+
+        console.log("CONTENT: Card HTML and CSS injected into Shadow DOM.");
+
+        // Attach listeners to elements *inside the shadow DOM*
+        const showAnswerBtn = shadowRoot.getElementById('anki-show-answer-btn');
+        const answerButtonsContainer = shadowRoot.getElementById('anki-answer-buttons');
+
+        showAnswerBtn.addEventListener('click', async () => {
+            const questionEl = shadowRoot.getElementById('anki-question');
+            const answerEl = shadowRoot.getElementById('anki-answer');
+
+            // Type-in: capture what was typed and render the Anki-style
+            // comparison into the answer side before it becomes visible.
+            if (typeInState?.active) {
+                const input = shadowRoot.getElementById('anki-type-input');
+                typeInState.typed = input ? input.value : '';
+                const diffEl = shadowRoot.getElementById('anki-type-diff');
+                if (diffEl) diffEl.innerHTML = renderTypeDiff(typeInState.typed, typeInState.expected);
+            }
+
+            questionEl.style.display = 'none';
+            answerEl.style.display = 'block';
+            showAnswerBtn.style.display = 'none';
+
+            answerButtonsContainer.style.display = 'flex';
+
+            document.addEventListener('keydown', handleAnswerShortcuts, true);
+            document.addEventListener('keydown', handleSpacebarShortcut, true);
+
+            await maybeStartOneByOne();
+            // The answer side may contain its own image-occlusion overlay and
+            // its own LaTeX. Re-wire IO buttons against the visible side and
+            // re-render math on the now-visible answer.
+            wireImageOcclusionControls();
+            renderMathInCard();
+            // Re-check for white-on-white on the freshly-shown answer.
+            if (!darkMode) fixWhiteOnWhiteText(theme.text);
+            // Play the answer side's (new) audio, like Anki does on flip.
+            autoplayCardAudio(card, 'a');
+        });
+
+        // Enable spacebar shortcut for showing answer
+        document.addEventListener('keydown', handleSpacebarShortcut, true);
+
+        answerButtonsContainer.querySelectorAll('button').forEach(button => {
+            button.addEventListener('click', (e) => {
+                // currentTarget, not target: clicks land on the inner
+                // interval/label spans, which carry no data-ease.
+                const ease = parseInt(e.currentTarget.dataset.ease, 10);
+                console.log(`CONTENT: Answer button clicked. Ease: ${ease}`);
+                
+                // Clean up keyboard listeners before answering
+                removeCardKeyListeners();
+
+                chrome.runtime.sendMessage({ type: 'ANSWER_CARD', ease: ease });
+            });
+        });
+
+        /* ... inside showCard function, near other listeners ... */
+
+        // Logic for the close button
+        const closeBtn = shadowRoot.getElementById('anki-close-btn');
+        if (closeBtn) {
+            // Hide the close button if we are in Lockdown mode (no escape!)
+            if (isLockdownActive) {
+                closeBtn.style.display = 'none';
+            } else {
+                closeBtn.addEventListener('click', (e) => {
+                    e.stopPropagation(); // Prevent triggering other clicks
+                    hideCard(); // Call your existing hide function
+                });
+            }
+        }
+        attachMediaListeners(); // This function now uses the definitive playback method.
+        updateQueueStatus(queueSize);
+        renderMathInCard();
+        if (!darkMode) fixWhiteOnWhiteText(theme.text);
+        wireLockdownPauseButton();
+
+        // In-session field editing (typo fixes without leaving the session).
+        const editBtn = shadowRoot.getElementById('anki-edit-btn');
+        if (editBtn) {
+            if (!card.noteId || !card.fields || Object.keys(card.fields).length === 0) {
+                editBtn.style.display = 'none';
+            } else {
+                editBtn.addEventListener('click', (e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    openFieldEditor(card);
+                });
+            }
+        }
+
+        // Auto-play the question side's audio (background dedupes re-renders).
+        autoplayCardAudio(card, 'q');
+    }
+
+    // -------- KaTeX math rendering --------
+    // We bundle KaTeX as a content_script so `window.katex` is in the same
+    // isolated world as this script — no message-passing, no MAIN-world
+    // injection, no Trusted-Types violations (KaTeX builds output via
+    // createElement, never innerHTML=). CSS is loaded from the extension
+    // package, with font URLs rewritten to absolute chrome-extension:// URLs
+    // so the @font-face rules resolve inside the shadow root.
+
+    const MATH_DELIMS = [
+        { open: '\\[', close: '\\]', display: true },
+        { open: '\\(', close: '\\)', display: false },
+        { open: '[$$]', close: '[/$$]', display: true },
+        { open: '[$]', close: '[/$]', display: false },
+    ];
+    const MATH_SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'TEXTAREA', 'PRE', 'CODE', 'NOSCRIPT']);
+    let _katexCssCache = null;
+
+    async function getKatexCSS() {
+        if (_katexCssCache) return _katexCssCache;
+        try {
+            const cssUrl = chrome.runtime.getURL('vendor/katex/katex.min.css');
+            const fontsBase = chrome.runtime.getURL('vendor/katex/fonts/');
+            const res = await fetch(cssUrl);
+            let css = await res.text();
+            // KaTeX CSS uses `url(fonts/Name.woff2)` etc. Rewrite to absolute
+            // extension URLs so the shadow root can load them. (URLs in CSS
+            // inside a shadow root resolve against the host document, not the
+            // CSS file location.)
+            css = css.replace(/url\((['"]?)fonts\/([^)'"]+)\1\)/g,
+                (_m, q, file) => `url(${fontsBase}${file})`);
+            _katexCssCache = css;
+            return css;
+        } catch (e) {
+            console.warn('CONTENT: failed to load KaTeX CSS:', e);
+            return '';
+        }
+    }
+
+    async function injectKatexCSSIntoShadow() {
+        if (!shadowRoot) return;
+        if (shadowRoot.getElementById('anki-katex-css')) return;
+        const css = await getKatexCSS();
+        if (!css) return;
+        const style = document.createElement('style');
+        style.id = 'anki-katex-css';
+        style.textContent = css;
+        shadowRoot.appendChild(style);
+    }
+
+    // Walk text nodes under `root`, splitting on the first math delimiter we
+    // find and replacing the math span with a KaTeX-rendered <span>. We loop
+    // on the post-split tail so multiple equations in one text node all get
+    // picked up. Non-text / skip-tag nodes are recursed into.
+    function renderMathIn(root) {
+        if (!root || typeof katex === 'undefined') return;
+        const walk = (node) => {
+            if (!node) return;
+            if (node.nodeType === Node.TEXT_NODE) {
+                renderTextNode(node);
+                return;
+            }
+            if (node.nodeType !== Node.ELEMENT_NODE) return;
+            if (MATH_SKIP_TAGS.has(node.tagName)) return;
+            // Snapshot children — we may mutate during iteration.
+            const kids = Array.from(node.childNodes);
+            for (const k of kids) walk(k);
+        };
+
+        const findFirstDelim = (text) => {
+            let best = null;
+            for (const d of MATH_DELIMS) {
+                const i = text.indexOf(d.open);
+                if (i === -1) continue;
+                const j = text.indexOf(d.close, i + d.open.length);
+                if (j === -1) continue;
+                if (!best || i < best.start) best = { d, start: i, end: j };
+            }
+            return best;
+        };
+
+        const renderTextNode = (textNode) => {
+            const parent = textNode.parentNode;
+            if (!parent) return;
+            const m = findFirstDelim(textNode.textContent);
+            if (!m) return;
+
+            const text = textNode.textContent;
+            const before = text.slice(0, m.start);
+            const tex = text.slice(m.start + m.d.open.length, m.end);
+            const after = text.slice(m.end + m.d.close.length);
+
+            const frag = document.createDocumentFragment();
+            if (before) frag.appendChild(document.createTextNode(before));
+
+            const span = document.createElement('span');
+            try {
+                katex.render(tex, span, {
+                    displayMode: m.d.display,
+                    throwOnError: false,
+                    strict: 'ignore',
+                });
+            } catch (e) {
+                // Last-resort fallback: leave the raw TeX visible rather than
+                // silently dropping it.
+                span.textContent = m.d.open + tex + m.d.close;
+            }
+            frag.appendChild(span);
+
+            let afterNode = null;
+            if (after) {
+                afterNode = document.createTextNode(after);
+                frag.appendChild(afterNode);
+            }
+
+            parent.replaceChild(frag, textNode);
+            // Continue scanning the tail for more delimiters.
+            if (afterNode) renderTextNode(afterNode);
+        };
+
+        walk(root);
+    }
+
+    function renderMathInCard() {
+        if (!shadowRoot) return;
+        // Async CSS inject is safe to fire-and-forget; math rendering doesn't
+        // depend on the stylesheet being present, it just looks plain until
+        // it lands.
+        injectKatexCSSIntoShadow();
+        const q = shadowRoot.getElementById('anki-question');
+        const a = shadowRoot.getElementById('anki-answer');
+        if (q) renderMathIn(q);
+        if (a) renderMathIn(a);
+    }
+
+    // The pause button lives in the lockdown header. It hides the card
+    // overlay for 15 seconds so the user can do one quick thing (close a tab,
+    // grab water, etc.), then forces the lockdown back. Storage flag
+    // `lockdownPauseUsed` enforces one-shot-per-session — background resets it
+    // when a fresh lockdown session begins.
+    const LOCKDOWN_PAUSE_SECONDS = 15;
+
+    // The pause deadline lives in storage (`lockdownPauseUntil`), NOT in a
+    // local timer alone: tab switches re-render the overlay (ENABLE_LOCKDOWN,
+    // card-follows-you) and used to resurrect it mid-break. Every render path
+    // calls this to re-hide until the stored deadline passes — so the break
+    // survives switching tabs and even applies on the tab you switch to.
+    let pauseResumeTimer = null;
+    function applyPauseIfActive() {
+        if (!shadowHost || !isLockdownActive) return;
+        chrome.storage.local.get('lockdownPauseUntil').then(({ lockdownPauseUntil }) => {
+            const ms = (lockdownPauseUntil || 0) - Date.now();
+            if (ms <= 0) return;
+            shadowHost.style.setProperty('display', 'none', 'important');
+            clearTimeout(pauseResumeTimer);
+            pauseResumeTimer = setTimeout(() => {
+                if (shadowHost && isLockdownActive) {
+                    shadowHost.style.setProperty('display', 'flex', 'important');
+                }
+            }, ms);
+        }).catch(() => {});
+    }
+
+    function wireLockdownPauseButton() {
+        if (!shadowRoot || !isLockdownActive) return;
+        const btn = shadowRoot.getElementById('anki-lockdown-pause-btn');
+        if (!btn) return;
+
+        const usedLabel = `${LOCKDOWN_PAUSE_SECONDS}s used`;
+
+        chrome.storage.local.get(['lockdownPauseUsed']).then(({ lockdownPauseUsed }) => {
+            if (lockdownPauseUsed) {
+                btn.disabled = true;
+                btn.textContent = usedLabel;
+                btn.title = 'You\'ve already used this break this session.';
+            }
+        }).catch(() => {});
+
+        btn.onclick = async (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (btn.disabled) return;
+            // Re-check storage in case another tab consumed the break first.
+            const { lockdownPauseUsed } = await chrome.storage.local.get('lockdownPauseUsed');
+            if (lockdownPauseUsed) {
+                btn.disabled = true;
+                btn.textContent = usedLabel;
+                return;
+            }
+            await chrome.storage.local.set({
+                lockdownPauseUsed: true,
+                lockdownPauseUntil: Date.now() + LOCKDOWN_PAUSE_SECONDS * 1000,
+            });
+            btn.disabled = true;
+            btn.textContent = usedLabel;
+
+            // Hide until the stored deadline (survives re-renders/tab switches;
+            // lockdown's cssText sets `display:flex !important`, so the hide
+            // must also go through setProperty with the !important flag).
+            applyPauseIfActive();
+        };
+    }
+
+    // In-session field editor: a panel over the card (inside the same shadow
+    // root, so it works during lockdown) listing every note field as a raw
+    // textarea. Save writes through the background via updateNoteFields, which
+    // then re-fetches the card — the fresh SHOW_CARD replaces this overlay.
+    function openFieldEditor(card) {
+        if (!shadowRoot) return;
+        if (shadowRoot.getElementById('anki-field-editor')) return;
+        const container = shadowRoot.getElementById('anki-review-container');
+        if (!container) return;
+
+        const names = Object.keys(card.fields || {}).sort(
+            (a, b) => (card.fields[a]?.order || 0) - (card.fields[b]?.order || 0));
+        if (!names.length) return;
+
+        const panel = document.createElement('div');
+        panel.id = 'anki-field-editor';
+        panel.innerHTML = `
+            <div class="afe-inner">
+                <div class="afe-title">Edit note fields
+                    <span class="afe-hint">(raw field content — saved straight into Anki)</span>
+                </div>
+                ${names.map(n => `
+                    <label class="afe-label">${escapeHTML(n)}</label>
+                    <textarea class="afe-field" data-field="${escapeHTML(n)}" rows="3"></textarea>
+                `).join('')}
+                <div class="afe-actions">
+                    <button id="afe-cancel">Cancel</button>
+                    <button id="afe-save">Save to Anki</button>
+                </div>
+                <div id="afe-status"></div>
+            </div>`;
+        container.appendChild(panel);
+
+        // Fill via .value so field HTML can't escape the textarea.
+        const areas = panel.querySelectorAll('.afe-field');
+        areas.forEach(a => { a.value = card.fields[a.dataset.field]?.value ?? ''; });
+
+        panel.querySelector('#afe-cancel').addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            panel.remove();
+        });
+
+        panel.querySelector('#afe-save').addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const fields = {};
+            areas.forEach(a => { fields[a.dataset.field] = a.value; });
+            const status = panel.querySelector('#afe-status');
+            status.textContent = 'Saving…';
+            try {
+                chrome.runtime.sendMessage(
+                    { type: 'UPDATE_NOTE_FIELDS', noteId: card.noteId, fields },
+                    (resp) => {
+                        if (chrome.runtime.lastError || !resp?.ok) {
+                            status.textContent = 'Save failed — is Anki open?';
+                            return;
+                        }
+                        // Background re-fetches the card; the incoming
+                        // SHOW_CARD re-render replaces this editor.
+                        status.textContent = 'Saved ✓';
+                    }
+                );
+            } catch (err) {
+                status.textContent = 'Save failed — extension was reloaded.';
+            }
+        });
+
+        const first = panel.querySelector('.afe-field');
+        if (first) setTimeout(() => { try { first.focus(); } catch (_) {} }, 50);
+    }
+
+    // Climb from `el` to the shadow-root boundary looking for the first
+    // painted (non-transparent) background-color, and report whether it's
+    // light. With note-type `.card` styles now active, a template may paint
+    // its own dark background — white text on it is intentional and must NOT
+    // be "fixed".
+    function effectiveBackgroundIsLight(el) {
+        let node = el;
+        while (node && node.nodeType === 1) {
+            const bg = getComputedStyle(node).backgroundColor;
+            const m = bg && bg.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\)/);
+            if (m && (m[4] === undefined || parseFloat(m[4]) > 0.05)) {
+                return ((+m[1]) + (+m[2]) + (+m[3])) / 3 >= 128;
+            }
+            node = node.parentElement;
+        }
+        return true; // nothing painted → our light theme card shows through
+    }
+
+    // Many Anki templates hard-code `color: white` (or a near-white value)
+    // assuming the reviewer has a dark background. Our light theme uses a
+    // near-white card background, so those rules render invisible text. Walk
+    // the question/answer subtrees and override near-white computed colors
+    // to the theme's text color — but only where the effective background is
+    // actually light. Light mode only.
+    function fixWhiteOnWhiteText(themeText) {
+        if (!shadowRoot) return;
+        const containers = [
+            shadowRoot.getElementById('anki-question'),
+            shadowRoot.getElementById('anki-answer'),
+        ].filter(Boolean);
+        for (const root of containers) {
+            const els = root.querySelectorAll('*');
+            for (const el of els) {
+                const c = getComputedStyle(el).color;
+                const m = c.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/);
+                if (!m) continue;
+                const r = +m[1], g = +m[2], b = +m[3];
+                // Threshold 235 catches pure white plus light grays like #eee.
+                if (r >= 235 && g >= 235 && b >= 235 && effectiveBackgroundIsLight(el)) {
+                    el.style.setProperty('color', themeText, 'important');
+                }
+            }
+        }
+    }
+
+    // Single teardown for the per-card keyboard handlers (they're re-attached
+    // by every showCard / Show-Answer). Was copy-pasted in six places.
+    function removeCardKeyListeners() {
+        document.removeEventListener('keydown', handleAnswerShortcuts, true);
+        document.removeEventListener('keydown', handleSpacebarShortcut, true);
+    }
+
+    function hideCard() {
+        if (oneByOneInstance) {
+            oneByOneInstance.dispose();
+            oneByOneInstance = null;
+        }
+        if (shadowHost) {
+            shadowHost.style.display = 'none';
+        }
+        removeCardKeyListeners();
+    }
+
+    // "Card follows you" (Focus mode): when the card moves to whichever tab the
+    // user just focused, the tab it leaves drops its card content but KEEPS the
+    // blur overlay (which lives on shadowHost, not in shadowRoot) so the tab
+    // stays blocked. It re-acquires the current card when refocused — see
+    // claimCardIfFocused.
+    function clearCardKeepOverlay() {
+        if (oneByOneInstance) {
+            oneByOneInstance.dispose();
+            oneByOneInstance = null;
+        }
+        if (shadowRoot) shadowRoot.innerHTML = '';
+        removeCardKeyListeners();
+    }
+
+    function updateQueueStatus(size) {
+        if (!shadowRoot) return;
+        const statusEl = shadowRoot.getElementById('anki-queue-status');
+        if (!statusEl) return;
+
+        // Don't show queue status during lockdown mode
+        if (isLockdownActive) {
+            statusEl.style.display = 'none';
+            return;
+        }
+
+        if (size > 1) {
+            statusEl.textContent = `1 / ${size}`;
+            statusEl.style.display = 'block';
+        } else {
+            statusEl.style.display = 'none';
+        }
+    }
+
+    function showNoCardsMessage(deck) {
+        console.log(`CONTENT: showNoCardsMessage called for deck: ${deck}.`);
+        if (oneByOneInstance) {
+            oneByOneInstance.dispose();
+            oneByOneInstance = null;
+        }
+        if (!shadowHost) createShadowDOM();
+
+        // If we were inside a lockdown/focus overlay, drop the fullscreen
+        // frosted styling and flag so the "finished" toast renders as a normal
+        // bottom-right toast instead of flashing behind the dark overlay.
+        isLockdownActive = false;
+        shadowHost.style.cssText = '';
+
+        // --- OBSIDIAN / NOTION MINIMALIST "DONE" CSS ---
+        const doneCSS = `
+            :host { all: initial; }
+            #anki-review-container {
+                position: fixed;
+                bottom: 20px;
+                right: 20px;
+                width: 300px;
+                background-color: #ffffff;
+                color: #37352f;
+                font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+                border: 1px solid #e0e0e0;
+                border-radius: 8px;
+                box-shadow: 0 8px 30px rgba(0,0,0,0.12);
+                overflow: hidden;
+                z-index: 2147483647;
+                animation: slideIn 0.3s ease-out;
+            }
+
+            @keyframes slideIn {
+                from { opacity: 0; transform: translateY(20px); }
+                to { opacity: 1; transform: translateY(0); }
+            }
+
+            .done-content {
+                padding: 24px;
+                text-align: center;
+            }
+
+            h2 {
+                margin: 0 0 8px 0;
+                font-size: 18px;
+                font-weight: 600;
+                color: #37352f;
+            }
+
+            p {
+                margin: 0 0 16px 0;
+                font-size: 14px;
+                color: #9b9a97;
+                line-height: 1.5;
+            }
+
+            .icon {
+                font-size: 32px;
+                margin-bottom: 12px;
+                display: block;
+            }
+
+            button {
+                background: #37352f; /* Notion Black */
+                color: white;
+                border: none;
+                border-radius: 4px;
+                padding: 6px 12px;
+                font-size: 13px;
+                cursor: pointer;
+                transition: background 0.1s;
+            }
+            button:hover { background: #555; }
+        `;
+
+        shadowRoot.innerHTML = `
+            <style>${doneCSS}</style>
+            <div id="anki-review-container">
+                <div class="done-content">
+                    <span class="icon">🎉</span>
+                    <h2>You finished this deck!</h2>
+                    <p>There are no more cards due in <b>${escapeHTML(deck)}</b> for now.</p>
+                    <button id="close-msg-btn">Close</button>
+                </div>
+            </div>
+        `;
+
+        shadowHost.style.display = 'block';
+
+        // Add close listener
+        const btn = shadowRoot.getElementById('close-msg-btn');
+        if (btn) btn.addEventListener('click', hideCard);
+
+        // Auto-hide after 6 seconds (optional, but nice)
+        setTimeout(hideCard, 6000);
+        
+        console.log(`CONTENT: Displayed 'No due cards...' message.`);
+    }
+
+    // While a session (focus or blacklist) is up, pause any media playing on
+    // the page behind the overlay and keep it paused — otherwise the spacebar
+    // used to answer cards leaks through and toggles the video. We don't
+    // auto-resume on exit; the user can press play again themselves.
+    function pauseBackgroundMedia() {
+        try {
+            document.querySelectorAll('video, audio').forEach(m => {
+                try { m.pause(); } catch (_) {}
+            });
+        } catch (_) {}
+        document.addEventListener('play', enforceMediaPause, true);
+    }
+    function enforceMediaPause(e) {
+        if (!isLockdownActive) return;
+        const el = e.target;
+        if (!el || (el.tagName !== 'VIDEO' && el.tagName !== 'AUDIO')) return;
+        // Leave our own overlay's (shadow-DOM) media alone.
+        if (el.getRootNode && el.getRootNode() !== document) return;
+        try { el.pause(); } catch (_) {}
+    }
+    function releaseBackgroundMedia() {
+        document.removeEventListener('play', enforceMediaPause, true);
+    }
+
+    /**
+     * Enters lockdown mode - creates fullscreen blocking overlay with "Focus Mode" aesthetics
+     */
+    function enterLockdownMode() {
+        console.log("CONTENT: Entering LOCKDOWN mode");
+        isLockdownActive = true;
+        
+        if (!shadowHost) createShadowDOM();
+        
+        // Make shadow host fullscreen and blocking with BLUR
+        shadowHost.style.cssText = `
+            position: fixed !important;
+            top: 0 !important;
+            left: 0 !important;
+            width: 100vw !important;
+            height: 100vh !important;
+            z-index: 2147483647 !important;
+            display: flex !important;
+            align-items: center !important;
+            justify-content: center !important;
+            background: rgba(0, 0, 0, 0.85) !important; /* 85% opacity black */
+            backdrop-filter: blur(10px) !important;      /* The "Frosted Glass" blur effect */
+            transition: opacity 0.3s ease-in-out;
+        `;
+        // Block escape key and page refresh
+        document.addEventListener('keydown', blockEscapeKeys, true);
+
+        // Pause (and pin) any background video/audio so it can't play behind
+        // the overlay or get toggled by the spacebar while answering.
+        pauseBackgroundMedia();
+
+        // Respect an in-flight 15s pause — entering lockdown on this tab
+        // (e.g. after a tab switch) must not cut the break short.
+        applyPauseIfActive();
+        
+        // DON'T create any content here - let showCard handle it
+        // The fullscreen overlay is ready for the card to appear
+
+        // If the user is looking at THIS tab right now, the background's initial
+        // dispatch may have sent the card to a different tab/window — which would
+        // leave this tab a blank blur. Give the normal SHOW_CARD a moment to
+        // land; if it never does, claim the card for this (focused) tab.
+        if (document.visibilityState === 'visible') {
+            const claimIfEmpty = () => {
+                if (!isLockdownActive) return;
+                if (document.visibilityState !== 'visible') return;
+                const hasCard = shadowRoot && shadowRoot.getElementById('anki-review-container');
+                if (!hasCard) chrome.runtime.sendMessage({ type: 'REQUEST_CARD_HERE' });
+            };
+            // Two passes: the first covers a quick mismatch, the second a slow
+            // AnkiConnect fetch that hasn't produced a card yet.
+            setTimeout(claimIfEmpty, 900);
+            setTimeout(claimIfEmpty, 2200);
+        }
+
+        console.log("CONTENT: Lockdown overlay activated - waiting for card");
+    }
+    /**
+     * Exits lockdown mode - removes blocking overlay
+     */
+    function exitLockdownMode() {
+        console.log("CONTENT: Exiting LOCKDOWN mode");
+        isLockdownActive = false;
+        
+        if (shadowHost) {
+            shadowHost.style.cssText = '';
+            shadowHost.style.display = 'none';
+        }
+        
+        // Remove event listeners and stop pinning background media.
+        document.removeEventListener('keydown', blockEscapeKeys, true);
+        removeCardKeyListeners();
+        releaseBackgroundMedia();
+        
+        console.log("CONTENT: Lockdown overlay removed");
+    }
+
+    /**
+     * Blocks escape keys during lockdown
+     */
+    function blockEscapeKeys(e) {
+        if (isLockdownActive) {
+            // Block Escape, F5, Ctrl+R, Ctrl+W
+            if (e.key === 'Escape' || 
+                e.key === 'F5' || 
+                (e.ctrlKey && (e.key === 'r' || e.key === 'w'))) {
+                e.preventDefault();
+                e.stopPropagation();
+                console.log("CONTENT: Blocked escape attempt during lockdown");
+            }
+        }
+    }
+
+    /**
+     * Handles keyboard shortcuts for answering cards (1-4 keys)
+     */
+    function handleAnswerShortcuts(e) {
+        if (!shadowRoot) return;
+        if (isEditableTarget(eventTarget(e)) || isFieldEditorOpen()) return;
+
+        // Only work if answer buttons are visible
+        const answerButtons = shadowRoot.getElementById('anki-answer-buttons');
+        if (!answerButtons || answerButtons.style.display === 'none') {
+            // If answer buttons aren't visible, ignore the shortcut
+            return;
+        }
+
+        // Map keys 1-4 to ease values
+        const keyToEase = {
+            '1': 1, // Again
+            '2': 2, // Hard
+            '3': 3, // Good
+            '4': 4  // Easy
+        };
+
+        if (keyToEase[e.key]) {
+            e.preventDefault();
+            e.stopPropagation();
+            const ease = keyToEase[e.key];
+            console.log(`CONTENT: Keyboard shortcut ${e.key} pressed, answering with ease: ${ease}`);
+            
+            // Clean up listeners before answering
+            removeCardKeyListeners();
+
+            chrome.runtime.sendMessage({ type: 'ANSWER_CARD', ease: ease });
+        }
+    }
+
+/**
+ * Spacebar: before Show Answer → reveal the answer (like Anki).
+ *           after Show Answer  → rate as Good (ease=3), so the user can
+ *           keep their hand on space and rip through reviews without
+ *           reaching for the number keys.
+ */
+function handleSpacebarShortcut(e) {
+    if (!shadowRoot) return;
+    if (isEditableTarget(eventTarget(e)) || isFieldEditorOpen()) return;
+    // Enter is an alias for Space (matters for type-in cards, where the flow
+    // is: type → Enter reveals → Enter/Space rates Good).
+    const isSpace = e.key === ' ' || e.code === 'Space';
+    if (!isSpace && e.key !== 'Enter') return;
+
+    const showAnswerBtn = shadowRoot.getElementById('anki-show-answer-btn');
+    const answerButtons = shadowRoot.getElementById('anki-answer-buttons');
+
+    // Phase 1: question is still showing → reveal answer.
+    if (showAnswerBtn && showAnswerBtn.style.display !== 'none') {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        console.log('CONTENT: Spacebar pressed, showing answer');
+        showAnswerBtn.click();
+        return;
+    }
+
+    // Phase 2: answer buttons are up → rate Good (ease 3).
+    if (answerButtons && answerButtons.style.display !== 'none') {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        console.log('CONTENT: Space/Enter pressed on answer side, rating Good (3)');
+        removeCardKeyListeners();
+        chrome.runtime.sendMessage({ type: 'ANSWER_CARD', ease: 3 });
+    }
+}
+
+    /**
+     * Updates lockdown progress display (Bar + Text)
+     */
+    function updateLockdownProgress(completed, total) {
+        if (!shadowRoot) return;
+
+        // Update Bar
+        const percentage = total > 0 ? (completed / total) * 100 : 0;
+        const fill = shadowRoot.getElementById('lockdown-progress-fill');
+        if (fill) {
+            fill.style.width = `${percentage}%`;
+        }
+
+        // Update Text (Minimalist style)
+        const text = shadowRoot.getElementById('lockdown-status-text');
+        if (text) {
+            text.textContent = `${completed} / ${total}`;
+        }
+    }
+    // Initial log to confirm content script injection
+    console.log("CONTENT: Anki Reviewer content script loaded and listening for messages.");
+
+    chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+        console.log(`CONTENT: Received message from background: '${request.type}'.`);
+        
+        if (request.type === 'SHOW_CARD') {
+            // Pass both card and queueSize
+            showCard(request.card, request.queueSize);
+        } else if (request.type === 'HIDE_CARD') {
+            hideCard();
+        } else if (request.type === 'UPDATE_QUEUE_DISPLAY') {
+            updateQueueStatus(request.queueSize);
+        } else if (request.type === 'NO_CARDS_FOUND') {
+            showNoCardsMessage(request.deck);
+        } 
+        // NEW LOCKDOWN HANDLERS
+        else if (request.type === 'ENABLE_LOCKDOWN') {
+            enterLockdownMode();
+        } else if (request.type === 'DISABLE_LOCKDOWN') {
+            exitLockdownMode();
+        } else if (request.type === 'UPDATE_LOCKDOWN_PROGRESS') {
+            updateLockdownProgress(request.completed, request.total);
+        } else if (request.type === 'CLEAR_CARD') {
+            clearCardKeepOverlay();
+        }
+    });
+
+    // ONE-BY-ONE CLOZE: handled per-card by setupAnkingOneByOne (see top of file).
+
+    // --- UNDO LISTENER ---
+    // Only fire when our card is on-screen AND focus isn't in an editable
+    // (host page OR our own type-in/field-editor inputs, where Ctrl+Z must
+    // stay native text-undo). Capture phase so page-level handlers (YouTube,
+    // Docs, etc.) can't swallow the shortcut before we see it — that was why
+    // undo "did nothing" on some sites during lockdown.
+    document.addEventListener('keydown', (e) => {
+        if (!((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z'))) return;
+        if (e.shiftKey || e.altKey) return;
+        if (isEditableTarget(eventTarget(e)) || isFieldEditorOpen()) return;
+        if (!shadowHost || shadowHost.style.display === 'none') return;
+        e.preventDefault();
+        e.stopPropagation();
+        console.log("CONTENT: Undo shortcut detected (Ctrl/Cmd+Z)");
+        try {
+            chrome.runtime.sendMessage({ type: 'UNDO_ANSWER' });
+        } catch (_) {}
+    }, true);
+
+    // --- ANKI-PARITY SHORTCUTS: R = replay audio, E = edit fields ---
+    document.addEventListener('keydown', (e) => {
+        if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+        const k = e.key?.toLowerCase();
+        if (k !== 'r' && k !== 'e') return;
+        if (isEditableTarget(eventTarget(e)) || isFieldEditorOpen()) return;
+        if (!shadowHost || shadowHost.style.display === 'none' || !shadowRoot) return;
+        // Require a real card (the "finished" toast reuses the container id).
+        if (!shadowRoot.getElementById('anki-question')) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (k === 'r') {
+            replayCardAudio();
+        } else if (currentCard?.noteId) {
+            openFieldEditor(currentCard);
+        }
+    }, true);
+
+    // "Card follows you" (Focus mode): whenever this tab becomes the one the
+    // user is actually looking at, make sure the card is here.
+    //  - If we already have the card, force the reveal. A tab that was in the
+    //    background when showCard ran can strand the card at opacity:0 (throttled
+    //    timers + no compositing) until something forces a repaint — this is the
+    //    "card shows blank until I click a different page" bug.
+    //  - If we only have the blur overlay, ask the background to move the current
+    //    card to this tab.
+    // Gated on visibilityState only (NOT hasFocus): a background alarm often
+    // raises the overlay while page focus is elsewhere (omnibox/another app), and
+    // requiring hasFocus there would leave the tab a permanent blank blur.
+    function claimCardIfFocused() {
+        if (!isLockdownActive) return;
+        if (document.visibilityState !== 'visible') return;
+        const container = shadowRoot && shadowRoot.getElementById('anki-review-container');
+        if (container) {
+            container.classList.add('card-loaded');
+            void container.offsetHeight; // force reflow so the opacity paints
+        } else {
+            chrome.runtime.sendMessage({ type: 'REQUEST_CARD_HERE' });
+        }
+    }
+    // visibilitychange covers tab switches within a window; window 'focus'
+    // covers switching between separate browser windows (no visibilitychange).
+    document.addEventListener('visibilitychange', claimCardIfFocused);
+    window.addEventListener('focus', claimCardIfFocused);
+})();

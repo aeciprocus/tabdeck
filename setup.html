@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Set up — AnkiConnect All-in-One</title>
+    <meta charset="utf-8">
+    <style>
+        :root {
+            --bg: #ffffff;
+            --text: #37352f;
+            --text-secondary: #9b9a97;
+            --border: #e0e0e0;
+            --hover: #f1f1ef;
+            --active: #e1e1e0;
+            --black: #000000;
+            --accent: #2e2e2e;
+            --danger: #d44c47;
+            --radius: 4px;
+        }
+        body.dark-mode {
+            --bg: #191919;
+            --text: #d4d4d4;
+            --text-secondary: #9b9a97;
+            --border: #2f2f2f;
+            --hover: #2c2c2c;
+            --active: #373737;
+            --black: #ffffff;
+            --accent: #d4d4d4;
+        }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, "Apple Color Emoji", Arial, sans-serif;
+            background: var(--bg);
+            color: var(--text);
+            font-size: 14px;
+            margin: 0;
+            padding: 48px 20px 64px;
+        }
+        main { max-width: 560px; margin: 0 auto; }
+        h1 { font-size: 22px; font-weight: 600; margin: 0 0 10px; }
+        p { line-height: 1.55; margin: 8px 0; }
+        a { color: inherit; }
+        .muted { color: var(--text-secondary); }
+        .small { font-size: 12px; }
+        .error { color: var(--danger); font-size: 13px; }
+        ol.steps { padding-left: 20px; margin: 14px 0; }
+        ol.steps li { margin: 10px 0; line-height: 1.55; }
+        code, pre {
+            font-family: ui-monospace, Menlo, monospace;
+            font-size: 12.5px;
+        }
+        pre {
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            background: var(--hover);
+            padding: 10px 12px;
+            overflow-x: auto;
+            white-space: pre;
+        }
+        .codebox {
+            display: flex; align-items: center; gap: 8px;
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            background: var(--hover);
+            padding: 6px 6px 6px 12px;
+            margin-top: 8px;
+            width: fit-content;
+        }
+        .codebox code { font-size: 16px; letter-spacing: 1px; font-weight: 600; }
+        .btn {
+            padding: 8px 16px;
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            background: var(--bg);
+            color: var(--text);
+            font-weight: 500;
+            font-size: 13px;
+            cursor: pointer;
+        }
+        .btn:hover { background: var(--hover); }
+        .btn:active { background: var(--active); }
+        .btn-primary { background: var(--black); color: var(--bg); border-color: var(--black); margin-top: 12px; }
+        body.dark-mode .btn-primary { background: #2e2e2e; color: white; border-color: #444; }
+        body.dark-mode .btn-primary:hover { background: #404040; }
+        .btn-small { padding: 4px 10px; font-size: 12px; }
+        .caption {
+            display: flex; align-items: center; gap: 8px;
+            color: var(--text-secondary); font-size: 12.5px;
+            margin-top: 18px;
+        }
+        .caption a { color: var(--text-secondary); }
+        .spinner {
+            flex: 0 0 auto;
+            width: 12px; height: 12px;
+            border: 2px solid var(--border);
+            border-top-color: var(--black);
+            border-radius: 50%;
+            animation: spin 0.8s linear infinite;
+        }
+        @keyframes spin { 100% { transform: rotate(360deg); } }
+        details {
+            margin-top: 22px;
+            border-top: 1px solid var(--border);
+            padding-top: 12px;
+            color: var(--text-secondary);
+            font-size: 13px;
+        }
+        details summary { cursor: pointer; user-select: none; }
+        details > *:not(summary) { margin-left: 2px; }
+        input[type="number"], input[type="password"], select {
+            padding: 6px 8px;
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            font-size: 14px;
+            color: var(--text);
+            background: transparent;
+            box-sizing: border-box;
+            margin-top: 8px;
+        }
+        input[type="password"], select { width: 100%; }
+        input:focus, select:focus { outline: none; border-color: var(--black); }
+        .deck-label {
+            display: block;
+            font-size: 11px; font-weight: 600; letter-spacing: 0.5px;
+            text-transform: uppercase; color: var(--text-secondary);
+            margin-top: 18px;
+        }
+        section[hidden], div[hidden], details[hidden], p[hidden], button[hidden] { display: none; }
+    </style>
+</head>
+<body>
+<main>
+
+    <section data-screen="welcome" hidden>
+        <h1>Welcome to AnkiConnect All-in-One</h1>
+        <p>Review and create Anki cards without leaving your browser. Setup takes about two minutes.</p>
+        <button id="get-started" class="btn btn-primary">Get started</button>
+    </section>
+
+    <section data-screen="checking" hidden>
+        <h1>Looking for Anki…</h1>
+        <p class="caption"><span class="spinner"></span>Checking <code>http://127.0.0.1:<span data-bind="port"></span></code></p>
+    </section>
+
+    <section data-screen="unreachable" hidden>
+        <h1>Let's connect to Anki</h1>
+        <ol class="steps">
+            <li><b>Install Anki</b> — the free desktop app — if you haven't yet.
+                <a href="https://apps.ankiweb.net/" target="_blank" rel="noopener">apps.ankiweb.net</a></li>
+            <li><b>Install the AnkiConnect add-on.</b> In Anki: <b>Tools → Add-ons → Get Add-ons…</b>, paste this code, then restart Anki:
+                <div class="codebox"><code id="addon-code">2055492159</code><button id="copy-code-btn" class="btn btn-small">Copy</button></div></li>
+            <li><b>Keep Anki running</b> in the background.</li>
+        </ol>
+        <p class="caption"><span class="spinner"></span>Waiting for Anki — this page checks every 2 seconds and will continue automatically.</p>
+    </section>
+
+    <section data-screen="timeout" hidden>
+        <h1>Anki isn't answering</h1>
+        <p>Anki seems to be running but didn't respond. Bring the Anki window to the front — a dialog (permission request, sync prompt, database check) may be blocking it.</p>
+        <p class="caption"><span class="spinner"></span>Still checking every 2 seconds…</p>
+    </section>
+
+    <section data-screen="origin-blocked" hidden>
+        <h1>One click to connect</h1>
+        <div id="ob-intro">
+            <p>Your AnkiConnect needs permission for this extension.</p>
+            <button id="request-access" class="btn btn-primary">Request access</button>
+        </div>
+        <div id="waiting-dialog" hidden>
+            <p>Now switch to the <b>Anki window</b> — a dialog is asking whether to allow this extension. Click <b>Yes</b>.</p>
+            <p class="caption"><span class="spinner"></span>Waiting for your answer in Anki… <a href="#" id="cancel-request">cancel</a></p>
+        </div>
+        <details>
+            <summary>Prefer to do it manually instead?</summary>
+            <p class="small">In Anki: <b>Tools → Add-ons → AnkiConnect → Config</b>. Make sure <code>"webCorsOriginList"</code> contains both lines, then click OK:</p>
+            <pre id="manual-json"></pre>
+            <p class="small">Keeping <code>"http://localhost"</code> in the list matters — recent AnkiConnect versions allow browser extensions automatically because of it. Updating the add-on (Tools → Add-ons → Check for Updates) also fixes this.</p>
+        </details>
+    </section>
+
+    <section data-screen="permission-denied" hidden>
+        <div id="denied-instant" hidden>
+            <h1>Anki is set to ignore this extension</h1>
+            <p>At some point "Ignore further requests" was ticked in Anki's permission dialog, so Anki now declines silently. To undo it: in Anki open <b>Tools → Add-ons → AnkiConnect → Config</b>, delete the line containing <code data-bind="origin"></code> from <code>"ignoreOriginList"</code>, and click OK. Then try again.</p>
+            <button id="denied-retry-instant" class="btn btn-primary">Try again</button>
+        </div>
+        <div id="denied-slow" hidden>
+            <h1>Access was declined</h1>
+            <p>Someone clicked <b>No</b> in Anki's dialog. No problem — ask again and choose <b>Yes</b> this time.</p>
+            <button id="denied-retry-slow" class="btn btn-primary">Request access again</button>
+        </div>
+    </section>
+
+    <section data-screen="apikey" hidden>
+        <h1>Enter your AnkiConnect API key</h1>
+        <p>This AnkiConnect installation requires a key (its config sets <code>"apiKey"</code>). Paste the same value here.</p>
+        <input type="password" id="apikey-input" placeholder="API key" autocomplete="off">
+        <p class="error" id="apikey-error" hidden>That key didn't work — it must exactly match the <code>"apiKey"</code> value in AnkiConnect's config.</p>
+        <button id="apikey-save" class="btn btn-primary">Save and test</button>
+    </section>
+
+    <section data-screen="profile" hidden>
+        <h1>Almost there — open your Anki profile</h1>
+        <p>Anki is running but no collection is loaded. Switch to Anki and choose your profile (or close whatever dialog is holding it up).</p>
+        <p class="caption"><span class="spinner"></span>This page will continue automatically.</p>
+    </section>
+
+    <section data-screen="foreign" hidden>
+        <h1>Something else is using Anki's port</h1>
+        <p>Port <span data-bind="port"></span> answered, but it isn't AnkiConnect. Another program is probably using it. Quit that program — or change AnkiConnect's port (Anki: <b>Tools → Add-ons → AnkiConnect → Config → <code>"webBindPort"</code></b>, then <b>restart Anki</b>) and enter the same port below.</p>
+        <p class="caption"><span class="spinner"></span>Checking every 2 seconds…</p>
+    </section>
+
+    <section data-screen="old-version" hidden>
+        <h1>Update the AnkiConnect add-on</h1>
+        <p>Your AnkiConnect is too old for one-click setup. In Anki: <b>Tools → Add-ons → select AnkiConnect → Check for Updates</b>, then restart Anki.</p>
+        <p class="caption"><span class="spinner"></span>Checking every 2 seconds…</p>
+    </section>
+
+    <section data-screen="done" hidden>
+        <h1>✓ Connected to Anki</h1>
+        <p id="done-version" class="muted"></p>
+        <label class="deck-label" for="deck-picker">Default deck for review sessions</label>
+        <select id="deck-picker"></select>
+        <p class="muted small">Tip: pin the extension — click the puzzle icon in Chrome's toolbar, then the pin next to <i>AnkiConnect All-in-One</i>.</p>
+        <button id="finish" class="btn btn-primary">Finish</button>
+    </section>
+
+    <details id="advanced" hidden>
+        <summary>Advanced: Anki uses a different port?</summary>
+        <input type="number" id="advanced-port" placeholder="8765" min="1" max="65535">
+        <p class="small">AnkiConnect's port is <code>"webBindPort"</code> in its config (Anki: Tools → Add-ons → AnkiConnect → Config). Changing it there requires an Anki restart; this field updates the extension side instantly.</p>
+    </details>
+
+</main>
+<script src="anki-client.js"></script>
+<script src="setup.js"></script>
+</body>
+</html>

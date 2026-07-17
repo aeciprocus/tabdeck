@@ -1,0 +1,625 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Anki Flow</title>
+    <meta charset="utf-8">
+    <style>
+        :root {
+            /* Existing variables... */
+            --bg: #ffffff;
+            --text: #37352f;
+            --text-secondary: #9b9a97;
+            --border: #e0e0e0;
+            --hover: #f1f1ef;
+            --active: #e1e1e0;
+            --black: #000000;
+            --accent: #2e2e2e; 
+            --danger: #d44c47;
+            --radius: 4px;
+        }
+
+        /* ADD THIS: Dark Mode Overrides (Notion Dark Palette) */
+        body.dark-mode {
+            --bg: #191919;
+            --text: #d4d4d4;
+            --text-secondary: #9b9a97;
+            --border: #2f2f2f;
+            --hover: #2c2c2c;
+            --active: #373737;
+            --black: #ffffff; /* Invert accent */
+            --accent: #d4d4d4;
+        }
+
+        body.dark-mode .status-footer {
+            background: #252525; /* Dark grey */
+            border-top-color: #2f2f2f; /* Dark border */
+            color: #9b9a97;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, "Apple Color Emoji", Arial, sans-serif;
+            width: 360px;
+            margin: 0;
+            /* CHANGE THIS LINE (was 32px) */
+            padding: 0 0 40px 0; 
+            background-color: var(--bg);
+            color: var(--text);
+            font-size: 14px;
+        }
+
+        /* Theme toggle now lives inside the nav-tabs row (was absolute /
+           top-right, which overlapped the rightmost tab once we grew the
+           bar to 5 tabs). */
+        #theme-toggle {
+            flex: 0 0 auto;
+            background: transparent;
+            border: none;
+            cursor: pointer;
+            font-size: 14px;
+            color: var(--text-secondary);
+            padding: 4px 8px;
+            margin-left: 4px;
+            margin-bottom: 2px;
+            border-radius: 4px;
+            transition: color 0.2s, background 0.2s;
+        }
+        #theme-toggle:hover {
+            color: var(--text);
+            background: var(--hover);
+        }
+
+        /* --- Navigation --- */
+        .nav-tabs {
+            display: flex;
+            align-items: stretch;
+            border-bottom: 1px solid var(--border);
+            padding: 8px 8px 0 8px;
+            margin-bottom: 12px;
+        }
+
+        .nav-tab {
+            flex: 1;
+            text-align: center;
+            padding: 8px 4px;
+            cursor: pointer;
+            font-weight: 500;
+            color: var(--text-secondary);
+            border-bottom: 2px solid transparent;
+            transition: color 0.2s, border-color 0.2s;
+            font-size: 12px;
+        }
+
+        .nav-tab:hover { color: var(--text); }
+        .nav-tab.active {
+            color: var(--black);
+            border-bottom: 2px solid var(--black);
+        }
+
+        /* --- Layout --- */
+        .tab-content { display: none; padding: 0 16px; }
+        .tab-content.active { display: block; }
+
+        /* --- Focus Schedule grid (When2Meet-style) --- */
+        .sched-toolbar { display:flex; align-items:center; gap:8px; margin-bottom:8px; flex-wrap:wrap; }
+        .sched-legend { font-size:11px; color:var(--text-secondary); display:inline-flex; align-items:center; gap:4px; }
+        .sched-legend .sw { width:11px; height:11px; display:inline-block; border:1px solid rgba(128,128,128,0.5); box-sizing:border-box; }
+        .sched-legend .sw.on { background:var(--black); border-color:var(--black); }
+        #schedule-grid {
+            border:1px solid rgba(128,128,128,0.4);
+            border-radius:6px;
+            max-height:300px;
+            overflow-y:auto;
+            user-select:none;
+        }
+        .sched-row { display:flex; }
+        .sched-header { position:sticky; top:0; z-index:2; background:var(--bg); }
+        .sched-timelabel {
+            flex:0 0 38px; width:38px; box-sizing:border-box;
+            font-size:9px; line-height:12px; height:12px;
+            color:var(--text-secondary); text-align:right; padding-right:4px;
+            cursor:pointer; user-select:none;
+        }
+        .sched-dayhead {
+            flex:1 1 0; text-align:center; font-size:10px; font-weight:600;
+            color:var(--text); padding:4px 0; cursor:pointer;
+        }
+        .sched-dayhead:hover, .sched-timelabel:hover { color:var(--black); }
+        .sched-cell {
+            flex:1 1 0; height:12px; box-sizing:border-box; cursor:pointer;
+            border-left:1px solid rgba(128,128,128,0.18);
+            border-top:1px solid rgba(128,128,128,0.18);
+        }
+        .sched-cell.on-hour { border-top-color:rgba(128,128,128,0.45); }
+        .sched-cell.on { background:var(--black); }
+
+        h2 {
+            font-size: 12px;
+            font-weight: 600;
+            color: var(--text-secondary);
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            margin: 20px 0 8px 0;
+        }
+
+        /* --- Inputs --- */
+        select, input[type="text"], input[type="number"] {
+            width: 100%;
+            padding: 6px 8px;
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            font-size: 14px;
+            color: var(--text);
+            background: transparent;
+            margin-bottom: 8px;
+            box-sizing: border-box;
+            transition: border-color 0.2s;
+        }
+        select:focus, input:focus {
+            outline: none;
+            border-color: var(--black);
+        }
+
+        /* --- Buttons --- */
+        .btn {
+            width: 100%;
+            padding: 8px 12px;
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            background: white;
+            color: var(--text);
+            font-weight: 500;
+            font-size: 13px;
+            cursor: pointer;
+            transition: background 0.1s;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            margin-top: 8px;
+        }
+
+        .btn:hover { background: var(--hover); }
+        .btn:active { background: var(--active); }
+
+        .btn-primary {
+            background: var(--black);
+            color: white;
+            border-color: var(--black);
+        }
+        .btn-primary:hover {
+            background: #333;
+            border-color: #333;
+        }
+
+        .btn-danger {
+            color: var(--danger);
+            border-color: rgba(212, 76, 71, 0.3);
+        }
+        .btn-danger:hover { background: rgba(212, 76, 71, 0.05); }
+
+        /* --- FIX: Dark Mode Button Overrides --- */
+        body.dark-mode .btn-primary {
+            background: #2e2e2e; /* Dark Grey instead of White */
+            color: white;        /* Keep text white */
+            border-color: #444;
+        }
+        
+        body.dark-mode .btn-primary:hover {
+            background: #404040;
+        }
+
+        /* Optional: Makes the secondary buttons dark too, so they aren't blinding white */
+        body.dark-mode .btn {
+            background: #2e2e2e;
+            border-color: #444;
+            color: #d4d4d4;
+        }
+        body.dark-mode .btn:hover {
+            background: #404040;
+        }
+
+        /* --- Timer Row --- */
+        .timer-row { display: flex; gap: 8px; align-items: flex-end; }
+        .timer-group { flex: 1; }
+        .timer-label { font-size: 10px; color: var(--text-secondary); margin-top: 2px; }
+
+        /* --- Toggles / Checkboxes --- */
+        .checkbox-row {
+            display: flex;
+            align-items: center;
+            padding: 8px 0;
+            cursor: pointer;
+        }
+        .checkbox-row input { margin-right: 8px; cursor: pointer; }
+        .checkbox-row span { font-size: 13px; }
+
+        /* --- Status Bar (Footer) --- */
+        .status-footer {
+            position: fixed; bottom: 0; left: 0; right: 0;
+            height: 28px;
+            background: #fbfbfa; /* Notion sidebar grey */
+            border-top: 1px solid var(--border);
+            padding: 0 12px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-size: 11px;
+            color: var(--text-secondary);
+        }
+        
+        .status-dot {
+            width: 6px; height: 6px;
+            border-radius: 50%;
+            display: inline-block;
+            background: #ccc;
+            margin-right: 6px;
+        }
+        .status-dot.running { background: var(--black); }
+        .status-dot.pending { background: #e0ac00; }
+
+        /* --- Editor --- */
+        #global-toolbar {
+            display: flex; gap: 4px; padding-bottom: 8px; border-bottom: 1px solid var(--border); margin-bottom: 12px;
+        }
+        .tool-btn {
+            border: none; background: transparent; cursor: pointer;
+            padding: 4px; border-radius: 3px; color: var(--text);
+        }
+        .tool-btn:hover { background: var(--hover); }
+        
+        .editable-field {
+            min-height: 40px; max-height: 120px; overflow-y: auto;
+            border: 1px solid var(--border); border-radius: var(--radius);
+            padding: 8px; margin-bottom: 12px;
+        }
+        .editable-field:focus { border-color: var(--black); outline: none; }
+
+        /* --- Lockdown Panel --- */
+        #lockdown-status-panel {
+            background: var(--hover);
+            border-radius: var(--radius);
+            padding: 12px;
+            margin: 12px 0;
+            text-align: center;
+        }
+        #lockdown-progress-bar { background: var(--black); transition: width 0.3s; }
+
+        /* --- Help tab --- */
+        .help-section {
+            margin-bottom: 18px;
+        }
+        .help-section p {
+            margin: 4px 0;
+            font-size: 13px;
+            line-height: 1.5;
+            color: var(--text);
+        }
+        .help-section .muted {
+            color: var(--text-secondary);
+            font-size: 12px;
+        }
+        .kbd {
+            display: inline-block;
+            font-family: ui-monospace, Menlo, monospace;
+            font-size: 11px;
+            padding: 1px 6px;
+            border: 1px solid var(--border);
+            border-bottom-width: 2px;
+            border-radius: 3px;
+            background: var(--hover);
+            color: var(--text);
+            min-width: 14px;
+            text-align: center;
+        }
+        .kbd-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 4px 0;
+            font-size: 12px;
+        }
+        .kbd-row span:last-child {
+            color: var(--text-secondary);
+        }
+    </style>
+</head>
+    <style>
+        /* --- Sync Button --- */
+        #sync-btn {
+            background: none; border: none; cursor: pointer;
+            color: var(--text-secondary); font-size: 14px;
+            padding: 2px 6px; border-radius: 3px;
+            margin-right: 8px; /* Space from label */
+        }
+        #sync-btn:hover { color: var(--black); background: var(--hover); }
+
+        .spinning {
+            animation: spin 1s linear infinite;
+            color: var(--black) !important;
+            pointer-events: none;
+        }
+        @keyframes spin { 100% { transform: rotate(360deg); } }
+
+        /* --- Footer deck-count pills (New / Learning / Review) --- */
+        #footer-deck-counts {
+            display: flex;
+            gap: 3px;
+            align-items: center;
+        }
+        .count-pill {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            min-width: 18px;
+            height: 16px;
+            padding: 0 5px;
+            border-radius: 8px;
+            font-size: 10.5px;
+            font-weight: 700;
+            color: white;
+            font-variant-numeric: tabular-nums;
+            line-height: 1;
+        }
+        .count-new    { background: #3b82f6; }
+        .count-learn  { background: #ef4444; }
+        .count-review { background: #22c55e; }
+        body.dark-mode .count-new    { background: #4f8ef7; }
+        body.dark-mode .count-learn  { background: #ef5a5a; }
+        body.dark-mode .count-review { background: #34d970; }
+    </style>
+<body>
+
+    <div class="nav-tabs">
+        <div class="nav-tab active" id="nav-passive">Passive</div>
+        <div class="nav-tab" id="nav-lockdown">Focus</div>
+        <div class="nav-tab" id="nav-calendar">Schedule</div>
+        <div class="nav-tab" id="nav-add">Create</div>
+        <div class="nav-tab" id="nav-settings">Settings</div>
+        <div class="nav-tab" id="nav-help">Help</div>
+        <button id="theme-toggle" title="Toggle Dark Mode">☾</button>
+    </div>
+
+    <div id="tab-passive" class="tab-content active">
+        <h2>Deck</h2>
+        <select id="deck-selector"><option>Loading...</option></select>
+        <div id="deck-due-count" style="font-size: 11px; color: var(--text-secondary); margin-top: -4px; margin-bottom: 8px; min-height: 14px;"></div>
+
+        <h2>Interval</h2>
+        <div class="timer-row">
+            <div class="timer-group">
+                <input type="number" id="timer-minutes" value="5" min="0">
+                <div class="timer-label">MINUTES</div>
+            </div>
+            <div class="timer-group">
+                <input type="number" id="timer-seconds" value="0" min="0" max="59">
+                <div class="timer-label">SECONDS</div>
+            </div>
+        </div>
+
+        <div style="margin-top: 24px;">
+            <button id="start-passive-btn" class="btn btn-primary">Start Session</button>
+            <button id="stop-timer-btn" class="btn btn-danger" style="display:none;">Stop Session</button>
+            <button id="show-card-now-btn" class="btn">Show One Card</button>
+        </div>
+    </div>
+
+    <div id="tab-lockdown" class="tab-content">
+        <h2>Quota & Timing</h2>
+        <div class="timer-row" style="margin-bottom: 8px;">
+            <div class="timer-group">
+                <input type="number" id="cards-per-lockdown" value="10" min="1">
+                <div class="timer-label">CARDS TO DO</div>
+            </div>
+        </div>
+
+        <div class="timer-row">
+            <div class="timer-group">
+                <input type="number" id="lockdown-minutes" value="5" min="1">
+                <div class="timer-label">INTERVAL (MIN)</div>
+            </div>
+            <div class="timer-group">
+                <input type="number" id="lockdown-seconds" value="0" min="0" max="59">
+                <div class="timer-label">INTERVAL (SEC)</div>
+            </div>
+        </div>
+
+        <div id="lockdown-status-panel" style="display:none;">
+            <div style="font-weight: 600; font-size: 16px; margin-bottom: 4px;" id="lockdown-progress-text">0/10</div>
+            <div style="height: 4px; background: #ddd; width: 100%; border-radius: 2px;">
+                <div id="lockdown-progress-bar" style="height: 100%; width: 0%; border-radius: 2px;"></div>
+            </div>
+        </div>
+
+        <div style="margin-top: 20px;">
+            <button id="start-lockdown-btn" class="btn btn-primary">Start Focus Mode</button>
+            <button id="stop-lockdown-btn" class="btn btn-danger" style="display:none;">Stop Focus Mode</button>
+            <button id="emergency-unlock-btn" class="btn" style="color:var(--text-secondary); border:none;">Emergency Unlock</button>
+        </div>
+    </div>
+
+    <div id="tab-calendar" class="tab-content">
+        <h2>Focus Schedule</h2>
+        <p style="font-size:12px; color:var(--text-secondary); margin:-4px 0 10px;">
+            Paint when Focus mode runs — <b>filled = blocking</b>, empty = free.
+            Click-drag to paint; click a day or time label to fill a whole column or row.
+        </p>
+        <div class="sched-toolbar">
+            <button id="workdays-schedule-btn" class="btn" style="width:auto; margin-top:0; padding:4px 10px; font-size:12px;">Weekdays 9–5</button>
+            <button id="clear-schedule-btn" class="btn" style="width:auto; margin-top:0; padding:4px 10px; font-size:12px;">Clear</button>
+            <span class="sched-legend"><span class="sw on"></span>blocking</span>
+        </div>
+        <div id="schedule-grid"></div>
+        <div style="display:flex; align-items:center; gap:10px; margin-top:10px;">
+            <button id="save-schedule-btn" class="btn btn-primary" style="width:auto; margin-top:0; padding:6px 16px;">Save Schedule</button>
+            <span id="schedule-status" style="font-size:12px; color:var(--text-secondary);"></span>
+        </div>
+        <label class="checkbox-row" style="margin-top:14px;">
+            <input type="checkbox" id="lock-schedule-checkbox">
+            <span>🔒 Lock schedule — can't stop Focus during blocks (locks edits for 3 days)</span>
+        </label>
+        <div id="schedule-lock-status" style="font-size:11px; color:var(--text-secondary); margin-top:2px;"></div>
+    </div>
+
+    <div id="tab-settings" class="tab-content">
+        <h2>Review</h2>
+        <label class="checkbox-row">
+            <input type="checkbox" id="one-by-one-checkbox">
+            <span>One-by-One Cloze (press N to reveal)</span>
+        </label>
+        <label class="checkbox-row">
+            <input type="checkbox" id="autoplay-audio-checkbox" checked>
+            <span>Auto-play card audio</span>
+        </label>
+        <label class="checkbox-row">
+            <input type="checkbox" id="note-css-checkbox">
+            <span>Use note type's card styling (fonts &amp; backgrounds)</span>
+        </label>
+        <label class="checkbox-row">
+            <input type="checkbox" id="show-tags-checkbox">
+            <span>Show tags under the card</span>
+        </label>
+
+        <h2>Focus Mode</h2>
+        <label class="checkbox-row">
+            <input type="checkbox" id="always-on-checkbox">
+            <span>Always On (auto-start with browser)</span>
+        </label>
+        <label class="checkbox-row">
+            <input type="checkbox" id="auto-resume-checkbox">
+            <span>Auto-Resume after a session</span>
+        </label>
+        <div class="timer-row" style="margin-top: 4px;">
+            <div class="timer-group" style="max-width: 50%;">
+                <input type="number" id="auto-resume-delay" value="30" min="1">
+                <div class="timer-label">RESUME DELAY (MIN)</div>
+            </div>
+        </div>
+
+        <h2>Connection</h2>
+        <div class="timer-row" style="margin-top: 4px;">
+            <div class="timer-group" style="max-width: 50%;">
+                <input type="number" id="anki-port-input" placeholder="8765" min="1" max="65535">
+                <div class="timer-label">ANKICONNECT PORT</div>
+            </div>
+        </div>
+        <input type="password" id="anki-key-input" placeholder="API key (only if AnkiConnect's config sets one)" autocomplete="off"
+               style="width:100%; box-sizing:border-box; padding:6px 8px; border:1px solid var(--border); border-radius:var(--radius); font-size:13px; background:transparent; color:var(--text); margin-bottom:8px;">
+        <button id="open-setup-btn" class="btn">Open connection setup…</button>
+
+        <h2>Whitelist (Focus exemptions)</h2>
+        <div class="help-muted" style="font-size:11px; color: var(--text-secondary); margin: -4px 0 6px 0;">
+            Hosts that bypass Focus lockdown. One per line.
+        </div>
+        <textarea id="whitelist-input" rows="3"
+            style="width:100%; box-sizing:border-box; padding:6px 8px; border:1px solid var(--border); border-radius:var(--radius); font:13px ui-monospace,Menlo,monospace; background:transparent; color:var(--text); resize:vertical;"
+            placeholder="github.com&#10;stackoverflow.com"></textarea>
+
+        <h2>Blacklist (Gate behind cards)</h2>
+        <div class="help-muted" style="font-size:11px; color: var(--text-secondary); margin: -4px 0 6px 0;">
+            Sites you must earn with cards. Format: <code>hostname&nbsp;quota&nbsp;minutes</code> per line.
+        </div>
+        <textarea id="blacklist-input" rows="3"
+            style="width:100%; box-sizing:border-box; padding:6px 8px; border:1px solid var(--border); border-radius:var(--radius); font:13px ui-monospace,Menlo,monospace; background:transparent; color:var(--text); resize:vertical;"
+            placeholder="youtube.com 5 30&#10;twitter.com 3 15"></textarea>
+    </div>
+
+    <div id="tab-help" class="tab-content">
+        <div class="help-section">
+            <h2>Quick Start</h2>
+            <p class="muted">Anki must be running with the <b>AnkiConnect</b> add-on installed (port 8765).</p>
+            <p>1. Pick a deck on the <b>Passive</b> or <b>Focus</b> tab.</p>
+            <p>2. Set an interval or quota, then start the session.</p>
+            <p>3. Cards float over the page until you rate them.</p>
+        </div>
+
+        <div class="help-section">
+            <h2>Keyboard Shortcuts</h2>
+            <div class="kbd-row"><span><span class="kbd">Space</span> / <span class="kbd">↵</span></span><span>Show Answer → then Good (3)</span></div>
+            <div class="kbd-row"><span><span class="kbd">1</span> <span class="kbd">2</span> <span class="kbd">3</span> <span class="kbd">4</span></span><span>Again / Hard / Good / Easy</span></div>
+            <div class="kbd-row"><span><span class="kbd">N</span></span><span>Reveal next cloze</span></div>
+            <div class="kbd-row"><span><span class="kbd">⇧ N</span></span><span>Reveal next word</span></div>
+            <div class="kbd-row"><span><span class="kbd">,</span></span><span>Hide / un-hide all clozes</span></div>
+            <div class="kbd-row"><span><span class="kbd">R</span></span><span>Replay card audio</span></div>
+            <div class="kbd-row"><span><span class="kbd">E</span></span><span>Edit this card's fields</span></div>
+            <div class="kbd-row"><span><span class="kbd">⌘/Ctrl Z</span></span><span>Undo last answer (gives the quota point back)</span></div>
+        </div>
+
+        <div class="help-section">
+            <h2>Modes</h2>
+            <p><b>Passive</b> — Cards pop up on a timer. Close to dismiss; resume any time.</p>
+            <p><b>Focus</b> — Fullscreen lockdown until you finish the card quota. One 15-second break per session (⏸ button).</p>
+            <p><b>Create</b> — Add a new note (or an Image Occlusion card) without leaving the page.</p>
+        </div>
+
+        <div class="help-section">
+            <h2>What's Supported</h2>
+            <p class="muted">LaTeX (<code>\(...\)</code>, <code>\[...\]</code>, <code>[$]…[/$]</code>, <code>&lt;anki-mathjax&gt;</code>), card audio (auto-play + buttons), type-in-the-answer cards with Anki-style diff, image occlusion review (Reveal Answer / Reveal All) and creation (right-click an image), in-session field editing (✏️ bottom-left of the card), and an optional tag strip + note-type card styling (see Settings).</p>
+        </div>
+
+        <div class="help-section">
+            <h2>Troubleshooting</h2>
+            <div style="display:flex; align-items:center; gap:6px; margin:4px 0 8px;">
+                <span class="status-dot" id="help-conn-dot" style="width:8px; height:8px;"></span>
+                <span id="help-conn-text" style="font-size:12px;">Checking…</span>
+                <span id="help-conn-age" style="font-size:11px; color:var(--text-secondary);"></span>
+            </div>
+            <div style="display:flex; gap:8px; margin-bottom:10px;">
+                <button id="help-recheck-btn" class="btn" style="width:auto; margin-top:0; padding:4px 10px; font-size:12px;">Re-check</button>
+                <button id="help-open-setup-btn" class="btn" style="width:auto; margin-top:0; padding:4px 10px; font-size:12px;">Open connection setup</button>
+            </div>
+            <p class="muted"><b>Connection problems</b> — click the status line at the bottom of this popup, or open the connection setup for step-by-step fixes.</p>
+            <p class="muted"><b>No cards appear</b> — press <i>Show One Card</i> on Passive, or pick a deck that has dues.</p>
+            <p class="muted"><b>Equations not rendering</b> — math is rendered with bundled KaTeX. Reload the extension if you just updated.</p>
+            <p class="muted"><b>Security software</b> can block Anki's local server — allow Anki if your firewall asks.</p>
+        </div>
+    </div>
+
+    <div id="tab-add" class="tab-content">
+        <select id="model-selector" style="margin-bottom: 12px;"><option>Loading Models...</option></select>
+        
+        <div id="global-toolbar">
+            <button class="tool-btn" id="bold-btn"><b>B</b></button>
+            <button class="tool-btn" id="italic-btn"><i>I</i></button>
+            <button class="tool-btn" id="underline-btn"><u>U</u></button>
+            <button class="tool-btn" id="list-ul-btn">•</button>
+            <button class="tool-btn" id="latex-inline-btn">∫x</button>
+            <button class="tool-btn" id="remove-format-btn">✕</button>
+        </div>
+
+        <div id="fields-container">
+            <div style="text-align:center; padding: 20px; color: var(--text-secondary);">Select a Note Type</div>
+        </div>
+
+        <input type="text" id="tags-input" placeholder="Tags...">
+        <button id="add-btn" class="btn btn-primary">Add Card</button>
+
+        <h2>Image Occlusion</h2>
+        <button id="io-screenshot-btn" class="btn">📷 Occlude a screenshot of this page</button>
+        <button id="io-editor-btn" class="btn">🖼 Open Image Occlusion editor</button>
+        <div style="font-size:11px; color:var(--text-secondary); margin-top:6px;">
+            Tip: you can also right-click any image on a page →
+            “Anki: Image Occlusion from this image”.
+        </div>
+    </div>
+
+    <div class="status-footer">
+        <div style="display: flex; align-items: center; min-width: 0;">
+            <span class="status-dot" id="status-dot"></span>
+            <span id="status-text" style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums;">Idle</span>
+        </div>
+        <div id="footer-deck-counts" title="New · Learning · Review for selected deck">
+            <span class="count-pill count-new" id="footer-new">·</span>
+            <span class="count-pill count-learn" id="footer-learn">·</span>
+            <span class="count-pill count-review" id="footer-review">·</span>
+        </div>
+        <div style="display:flex; align-items:center;">
+             <button id="sync-btn" title="Sync Anki">↻</button>
+             <div id="daily-stats" style="font-weight:600; font-size:12px; margin-left:8px; cursor:default;" title="Cards finished today (resets 4AM)">
+                📊 0
+             </div>
+        </div>
+    </div>
+
+    <script src="anki-client.js"></script>
+    <script src="popup.js"></script>
+</body>
+</html>

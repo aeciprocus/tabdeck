@@ -1,0 +1,11 @@
+# macOS
+.DS_Store
+
+# Build output
+dist/
+
+# Dependencies (none yet, but reserved)
+node_modules/
+
+# Local-only Claude Code settings
+.claude/settings.local.json

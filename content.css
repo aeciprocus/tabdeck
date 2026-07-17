@@ -1,0 +1,5 @@
+/* This file now only styles the host element for the Shadow DOM. */
+/* All internal card styling is handled in content.js to ensure isolation. */
+#anki-review-container-host {
+    display: none; /* Only display control - positioning handled by JS */
+}
