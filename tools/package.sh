@@ -10,8 +10,8 @@ cd "$ROOT"
 # Runtime files only. Anything not listed here does not ship.
 INCLUDE=(
   manifest.json
-  background.js
-  anki-client.js
+  background
+  shared
   content.js
   content.css
   popup.html

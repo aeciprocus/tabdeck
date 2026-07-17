@@ -1,0 +1,107 @@
+// background/anki/media.js — media retrieval + the shared in-memory cache.
+import { invokeAnkiConnect } from './invoke.js';
+
+// In-memory cache for media files retrieved via AnkiConnect.
+// Map<filename, dataUrl>. Bounded to MEDIA_CACHE_MAX entries with FIFO eviction
+// (Map iteration order is insertion order, so the first key is the oldest).
+const mediaCache = new Map();
+const MEDIA_CACHE_MAX = 100;
+
+function cachePut(name, dataUrl) {
+    if (mediaCache.size >= MEDIA_CACHE_MAX) {
+        const oldest = mediaCache.keys().next().value;
+        if (oldest !== undefined) mediaCache.delete(oldest);
+    }
+    mediaCache.set(name, dataUrl);
+}
+
+// --- Media Processor (Crucial Fix for Images) ---
+export async function processCardMedia(card) {
+    // 1. Extract Filenames using Regex
+    const imgRegex = /<img[^>]+src=(["'])([^"']+)\1[^>]*>/gi;
+    const soundRegex = /\[sound:([^\]]+)\]/g;
+
+    const pictureFiles = new Set();
+    const audioFiles = [];
+
+    // Scan Question
+    let match;
+    while ((match = imgRegex.exec(card.question)) !== null) pictureFiles.add(match[2]);
+    while ((match = soundRegex.exec(card.question)) !== null) audioFiles.push(match[1]);
+
+    // Scan Answer
+    while ((match = imgRegex.exec(card.answer)) !== null) pictureFiles.add(match[2]);
+    while ((match = soundRegex.exec(card.answer)) !== null) audioFiles.push(match[1]);
+
+    // Modern Anki strips [sound:...] out of the rendered question/answer HTML
+    // and leaves [anki:play:q/a:N] markers instead — the actual filenames only
+    // survive in the raw note *fields*. Scan them in field order so the marker
+    // indexes resolve. (HTML-scanned files stay first for legacy templates
+    // that render raw [sound:] tags.)
+    if (card.fields && typeof card.fields === 'object') {
+        const ordered = Object.values(card.fields)
+            .filter(f => f && typeof f.value === 'string')
+            .sort((a, b) => (a.order || 0) - (b.order || 0));
+        for (const f of ordered) {
+            let m;
+            const re = /\[sound:([^\]]+)\]/g;
+            while ((m = re.exec(f.value)) !== null) {
+                if (!audioFiles.includes(m[1])) audioFiles.push(m[1]);
+            }
+        }
+    }
+
+    card.audio = audioFiles.map(f => ({ filename: f }));
+    card.imageDataUrls = {};
+
+    // 2. Fetch Base64 for EVERY image found, going through the in-memory cache first.
+    // guiCurrentCard returns filenames like "paste-123.jpg", NOT full paths.
+    for (const filename of pictureFiles) {
+        const cleanName = decodeURIComponent(filename).split('/').pop();
+
+        let dataUrl = mediaCache.get(cleanName);
+        if (!dataUrl) {
+            const base64 = await invokeAnkiConnect('retrieveMediaFile', { filename: cleanName });
+            if (base64) {
+                const ext = cleanName.split('.').pop().toLowerCase();
+                const mime = ext === 'svg' ? 'image/svg+xml' : `image/${ext}`;
+                dataUrl = `data:${mime};base64,${base64}`;
+                cachePut(cleanName, dataUrl);
+            }
+        }
+
+        if (dataUrl) {
+            // Store under both raw and decoded keys so the content script's lookup
+            // succeeds whether the HTML used encoded or decoded src attrs.
+            card.imageDataUrls[filename] = dataUrl;
+            card.imageDataUrls[cleanName] = dataUrl;
+        }
+    }
+
+    return card;
+}
+
+function audioMimeFor(filename) {
+    const ext = filename.split('.').pop().toLowerCase();
+    return ext === 'mp3' ? 'audio/mpeg'
+         : ext === 'm4a' ? 'audio/mp4'
+         : ext === 'oga' || ext === 'opus' ? 'audio/ogg'
+         : `audio/${ext}`;
+}
+
+// Resolve an Anki media filename to a playable data: URL via AnkiConnect's
+// retrieveMediaFile, going through the shared in-memory cache.
+export async function getAudioDataUrl(filename) {
+    const cleanName = decodeURIComponent(filename).split('/').pop();
+    let dataUrl = mediaCache.get(cleanName);
+    if (dataUrl) return dataUrl;
+
+    const base64 = await invokeAnkiConnect('retrieveMediaFile', { filename: cleanName });
+    if (!base64) {
+        console.warn('MEDIA: AnkiConnect could not retrieve audio file:', cleanName);
+        return null;
+    }
+    dataUrl = `data:${audioMimeFor(cleanName)};base64,${base64}`;
+    cachePut(cleanName, dataUrl);
+    return dataUrl;
+}

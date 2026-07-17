@@ -1,0 +1,71 @@
+// background/modes/lockdown.js — Focus/lockdown session engagement + overlay control.
+import { MSG } from '../../shared/messages.js';
+import { urlMatchesAnyPattern } from '../../shared/url-match.js';
+import { lockdownAlarmName } from '../scheduler.js';
+import { deckHasCardReady } from '../anki/mirror.js';
+import { sendMessage, broadcastMessageToAllTabs } from '../tabs.js';
+import { playChime } from '../audio.js';
+import { fetchAndShowCard } from '../session.js';
+
+// When the user bails on a session with Emergency Unlock, the NEXT lockdown
+// session's card quota is multiplied by this factor. Cleared only once that
+// penalty session is completed.
+export const LOCKDOWN_DEBT_MULTIPLIER = 2;
+
+// Engage one Focus/lockdown session right now: verify Anki has a card, compute
+// the quota (doubled when a skip debt is owed), lock the screen, and show the
+// first card. If no card is ready, re-arm a 1-minute recheck and return false so
+// the session begins as soon as cards come due — otherwise the overlay would
+// trap the user with nothing to answer.
+export async function engageLockdownSession() {
+    const { lockdownActive, cardsPerLockdown, selectedDeck, lockdownDebt } =
+        await chrome.storage.local.get(['lockdownActive', 'cardsPerLockdown', 'selectedDeck', 'lockdownDebt']);
+    if (lockdownActive) return true; // already in a session
+
+    const ready = selectedDeck ? await deckHasCardReady(selectedDeck) : false;
+    if (!ready) {
+        console.log("LOCKDOWN: due but no cards available — rechecking in 1 minute.");
+        chrome.alarms.create(lockdownAlarmName, { delayInMinutes: 1 });
+        return false;
+    }
+
+    // Debt penalty: if the user bailed out of a previous session with Emergency
+    // Unlock, this session's quota is multiplied. The debt isn't cleared until
+    // this bigger session is actually completed (see the quota-met branch in
+    // answerCard), so a skip always costs 2× the cards and can't be chained.
+    const baseQuota = parseInt(cardsPerLockdown) || 5;
+    const totalCards = lockdownDebt
+        ? Math.ceil(baseQuota * LOCKDOWN_DEBT_MULTIPLIER)
+        : baseQuota;
+
+    await chrome.storage.local.set({
+        lockdownActive: true,
+        lockdownCardsCompleted: 0,
+        lockdownTotalCards: totalCards,
+        // Don't inherit a stale pin from a prior session — let the card go to the
+        // tab the user is actually on (the content-side claim corrects a wrong
+        // active-tab guess).
+        lockedTabId: null,
+        // Fresh session → user gets their one 15-second break back.
+        lockdownPauseUsed: false,
+        lockdownPauseUntil: 0
+    });
+    await injectLockdownOverlay();
+    await fetchAndShowCard();
+    return true;
+}
+
+export async function injectLockdownOverlay() {
+    const { lockdownWhitelist = [] } = await chrome.storage.local.get('lockdownWhitelist');
+    const tabs = await chrome.tabs.query({ url: ["http://*/*", "https://*/*"], discarded: false });
+    for (const tab of tabs) {
+        if (urlMatchesAnyPattern(tab.url, lockdownWhitelist)) continue;
+        sendMessage(tab.id, { type: MSG.ENABLE_LOCKDOWN });
+    }
+}
+
+export async function removeLockdownOverlay() {
+    await broadcastMessageToAllTabs({ type: MSG.DISABLE_LOCKDOWN });
+    await chrome.storage.local.set({ lockdownActive: false });
+    await playChime();
+}

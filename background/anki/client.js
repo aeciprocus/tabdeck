@@ -1,6 +1,9 @@
-// anki-client.js — shared AnkiConnect transport + connection diagnostics.
-// Loaded via importScripts('anki-client.js') in background.js (classic SW) and
-// via <script src="anki-client.js"> in popup.html / io-editor.html / setup.html.
+// client.js — shared AnkiConnect transport + connection diagnostics.
+// DUAL-CONTEXT FILE: loaded as a classic <script> by popup.html / io-editor.html /
+// setup.html AND side-effect-imported (`import './client.js'`) by the ES-module
+// service worker. It therefore attaches AnkiClient to globalThis and must not
+// use `export` syntax (which would break the classic-script pages). Convert to
+// a real module only when those pages become type="module" (Phase 4).
 // See docs/ONBOARDING_IMPLEMENTATION_GUIDE.md §1/§3 for the verified server
 // behavior every classification rule below is based on.
 (() => {

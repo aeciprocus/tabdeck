@@ -1,0 +1,33 @@
+// shared/messages.js — every runtime message type, in one place.
+// The string values ARE the wire format: content.js / popup.js / offscreen.js
+// still send and match these as literals until their own refactor phases, so
+// changing a value here is a breaking protocol change, not a rename.
+
+export const MSG = Object.freeze({
+    // UI / content → background
+    START_TIMER: 'START_TIMER',
+    STOP_TIMER: 'STOP_TIMER',
+    EMERGENCY_UNLOCK: 'EMERGENCY_UNLOCK',
+    SCHEDULE_UPDATED: 'SCHEDULE_UPDATED',
+    ANSWER_CARD: 'ANSWER_CARD',
+    SHOW_CARD_NOW: 'SHOW_CARD_NOW',
+    REQUEST_CARD_HERE: 'REQUEST_CARD_HERE',
+    PLAY_AUDIO_IN_BACKGROUND: 'PLAY_AUDIO_IN_BACKGROUND',
+    PLAY_AUDIO_LIST: 'PLAY_AUDIO_LIST',
+    AUTOPLAY_CARD_AUDIO: 'AUTOPLAY_CARD_AUDIO',
+    STOP_AUDIO: 'STOP_AUDIO',
+    UPDATE_NOTE_FIELDS: 'UPDATE_NOTE_FIELDS',
+    CANCEL_AUTO_RESUME: 'CANCEL_AUTO_RESUME',
+    UNDO_ANSWER: 'UNDO_ANSWER',
+
+    // background → content
+    SHOW_CARD: 'SHOW_CARD',
+    HIDE_CARD: 'HIDE_CARD',
+    NO_CARDS_FOUND: 'NO_CARDS_FOUND',
+    ENABLE_LOCKDOWN: 'ENABLE_LOCKDOWN',
+    DISABLE_LOCKDOWN: 'DISABLE_LOCKDOWN',
+    UPDATE_LOCKDOWN_PROGRESS: 'UPDATE_LOCKDOWN_PROGRESS',
+
+    // background → offscreen
+    PLAY_AUDIO: 'PLAY_AUDIO',
+});
