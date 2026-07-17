@@ -1,8 +1,8 @@
 // anki-client.js — shared AnkiConnect transport + connection diagnostics.
 // Loaded via importScripts('anki-client.js') in background.js (classic SW) and
 // via <script src="anki-client.js"> in popup.html / io-editor.html / setup.html.
-// See ONBOARDING_IMPLEMENTATION_GUIDE.md §1/§3 for the verified server behavior
-// every classification rule below is based on.
+// See docs/ONBOARDING_IMPLEMENTATION_GUIDE.md §1/§3 for the verified server
+// behavior every classification rule below is based on.
 (() => {
     const DEFAULT_PORT = 8765;
 

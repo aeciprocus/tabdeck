@@ -745,7 +745,8 @@ async function removeLockdownOverlay() {
     await broadcastMessageToAllTabs({ type: 'DISABLE_LOCKDOWN' });
     await chrome.storage.local.set({ lockdownActive: false });
     await getOrCreateOffscreenDocument();
-    chrome.runtime.sendMessage({ type: 'PLAY_AUDIO', src: 'https://assets.mixkit.co/active_storage/sfx/2568/2568-preview.mp3' });
+    // Bundled, license-free chime (see docs/ARCHITECTURE.md §8 — no remote assets).
+    chrome.runtime.sendMessage({ type: 'PLAY_AUDIO', src: chrome.runtime.getURL('assets/chime.wav') });
 }
 
 async function getOrCreateOffscreenDocument() {
