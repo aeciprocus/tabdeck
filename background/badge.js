@@ -27,7 +27,7 @@ export async function refreshBadge() {
 
     let text = '';
     let color = '#9b9a97';
-    let title = 'AnkiConnect All-in-One';
+    let title = 'TabDeck';
 
     if (session.lockdownActive) {
         const left = Math.max(0, (session.lockdownTotalCards || 0) - (session.lockdownCardsCompleted || 0));

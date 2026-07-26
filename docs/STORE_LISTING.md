@@ -7,7 +7,7 @@ decisions/assets still needed from Christian.
 
 ## Identity
 
-- **Name:** AnkiConnect All-in-One
+- **Name:** TabDeck
 - **Short description** (≤132 chars):
   > Review and create Anki flashcards on any page via your local AnkiConnect —
   > with focus lockdown, schedules, and site gates.
@@ -33,7 +33,7 @@ filled the popup simply hides the links rather than shipping dead ones.
 
 > **Your Anki reviews, everywhere you browse — powered by your own Anki.**
 >
-> AnkiConnect All-in-One connects to the Anki app already running on your
+> TabDeck connects to the Anki app already running on your
 > computer (via the free AnkiConnect add-on) and brings your real reviews into
 > the browser. Real scheduler, real decks, real progress — because it *is*
 > your Anki doing the scheduling.

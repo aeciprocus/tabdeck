@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the Chrome Web Store upload zip from an explicit allowlist.
 # Usage: tools/package.sh   (from anywhere; resolves the repo root itself)
-# Output: dist/ankiconnect-all-in-one-v<version>.zip
+# Output: dist/tabdeck-v<version>.zip
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -47,7 +47,7 @@ done < <(find "${INCLUDE[@]}" -name '*.js' -not -path 'vendor/*' 2>/dev/null)
 [ "$PARSE_FAILED" -eq 0 ] || { echo "ERROR: refusing to package a broken build." >&2; exit 1; }
 
 VERSION="$(python3 -c "import json; print(json.load(open('manifest.json'))['version'])")"
-OUT="dist/ankiconnect-all-in-one-v${VERSION}.zip"
+OUT="dist/tabdeck-v${VERSION}.zip"
 
 mkdir -p dist
 rm -f "$OUT"

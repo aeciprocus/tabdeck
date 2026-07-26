@@ -1,4 +1,4 @@
-# AnkiConnect All-in-One
+# TabDeck
 
 A Manifest V3 Chrome extension that reviews and creates Anki cards from your
 browser via a local [AnkiConnect](https://foosoft.net/projects/anki-connect/)
@@ -26,7 +26,7 @@ AnkiConnect at `http://127.0.0.1:8765`.
 tools/package.sh
 ```
 
-Builds `dist/ankiconnect-all-in-one-v<version>.zip` from an explicit runtime
+Builds `dist/tabdeck-v<version>.zip` from an explicit runtime
 allowlist (dev docs and local config never ship).
 
 ## Architecture

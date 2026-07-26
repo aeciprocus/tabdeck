@@ -48,17 +48,21 @@ unactionable.
 
 ## 3. Before the post
 
-- [ ] **Deck matrix passes** (`docs/TESTING.md`, Phase 2 section). v2 is the
-      default renderer now and has never been human-verified — this is the gate.
+- [x] ~~Settle the product name~~ — **TabDeck** (2026-07-26). Store name is
+      "TabDeck for Anki" (keeps "Anki" for search without implying a
+      first-party product); `short_name` and every UI surface say "TabDeck".
+- [x] ~~Commit the working tree.~~ Reports against an uncommitted build can't
+      be bisected.
+- [ ] **Deck matrix** (`docs/TESTING.md`, Phase 2 section) — **no longer the
+      gate.** Classic is the default renderer again and v2 is opt-in behind
+      Settings → Card display → "Full deck support (beta)", so testers land on
+      the path with mileage. The matrix now decides whether v2 can ever become
+      the default, not whether you can post. (This line used to say v2 was the
+      default and blocked the alpha — it was stale; see HANDOFF.md §6.2.)
 - [ ] Manual checklists in `docs/TESTING.md` that have never been run:
       onboarding, disclosure/reset/badge, shell port, orphan teardown,
-      QA batches 2–3, diagnostics.
+      QA batches 2–3, diagnostics, answer→next-card, undo, v2 sandbox parity.
 - [ ] The three ☐ values above are filled and the links work from the popup.
-- [ ] Settle the product name — the manifest says "AnkiConnect All-in-One", the
-      popup title says "Anki Flow". Shipping both invites "is this by the
-      AnkiConnect author?" (it isn't). One name, everywhere.
-- [ ] Commit the working tree. Reports against an uncommitted build can't be
-      bisected.
 - [ ] Fresh-install rehearsal: remove + re-add the unpacked extension, walk the
       onboarding wizard as a stranger would, with Anki closed for the first run.
 

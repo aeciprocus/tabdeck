@@ -1,8 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "AnkiConnect All-in-One",
+  "name": "TabDeck for Anki",
+  "short_name": "TabDeck",
   "version": "2.5",
-  "description": "A Chrome extension to add and review Anki cards via AnkiConnect with lockdown mode.",
+  "description": "Review your Anki cards in the tabs where you procrastinate. Requires desktop Anki with the AnkiConnect add-on.",
   "permissions": [
     "activeTab",
     "storage",

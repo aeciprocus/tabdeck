@@ -23,7 +23,22 @@ import { isDisclosureAccepted } from './disclosure.js';
 import { urlMatchesAnyPattern } from '../shared/url-match.js';
 
 // *** Global Fetch Lock ***
-let isFetching = false;
+// Holds the in-flight fetch so callers can either drop (pollers: another
+// refresh is already on its way) or queue behind it (user-initiated advances,
+// which need a fetch that starts AFTER their own Anki mutation landed).
+let fetchInFlight = null;
+
+// Anki's reviewer is single-threaded and its answer/undo ops settle on a
+// background thread after the call returns, so overlapping them is what
+// crashes it (see mirror.js). Every reviewer mutation — answer AND undo —
+// runs through this chain, one at a time.
+let reviewerChain = Promise.resolve();
+function serializeReviewerOp(fn) {
+    // .then(fn, fn): a failed op must not wedge the queue behind it.
+    const run = reviewerChain.then(fn, fn);
+    reviewerChain = run.then(() => {}, () => {});
+    return run;
+}
 
 // The card most recently rated, kept briefly so ANY fetch that races the
 // advance — a card-follows-you tab switch, an alarm poll — excludes it like
@@ -43,11 +58,26 @@ export async function saveQueue(queue) {
 // immediately instead of pre-sleeping. Only answerCard passes it — every other
 // caller (session start, undo, re-render after an edit) legitimately wants
 // whatever card the reviewer is on, including the current one.
-export async function fetchAndShowCard(justAnsweredCardId = null) {
-    if (isFetching) return;
-
+// `wait: true` — the caller just mutated Anki's reviewer (answered, undid) and
+// MUST end up rendering the result. Dropping those is invisible: the display
+// keeps the stale card and the real one only appears on some later fetch.
+// Pollers leave it false and drop, since a refresh is already on its way.
+export async function fetchAndShowCard(justAnsweredCardId = null, { wait = false } = {}) {
+    if (fetchInFlight) {
+        if (!wait) return;
+        try { await fetchInFlight; } catch (_) {}
+    }
+    const run = doFetchAndShowCard(justAnsweredCardId);
+    fetchInFlight = run;
     try {
-        isFetching = true;
+        return await run;
+    } finally {
+        if (fetchInFlight === run) fetchInFlight = null;
+    }
+}
+
+async function doFetchAndShowCard(justAnsweredCardId) {
+    try {
         console.log("SESSION: Mirror Scheduler Fetch called.");
 
         // Callers that don't know an answer just happened (tab switches,
@@ -151,8 +181,6 @@ export async function fetchAndShowCard(justAnsweredCardId = null) {
 
     } catch (error) {
         console.error("MirrorScheduler Error:", error);
-    } finally {
-        isFetching = false;
     }
 }
 
@@ -198,7 +226,7 @@ export async function answerCard(ease, expectedCardId = null) {
     }
     isAnswering = true;
     try {
-        await doAnswerCard(ease, expectedCardId);
+        await serializeReviewerOp(() => doAnswerCard(ease, expectedCardId));
     } finally {
         isAnswering = false;
     }
@@ -314,7 +342,7 @@ async function doAnswerCard(ease, expectedCardId) {
         // poll now waits on the reviewer adaptively (via justAnsweredCardId),
         // so it returns the instant Anki has advanced and still backs off when
         // it hasn't — same protection, without the flat cost on every card.
-        await fetchAndShowCard(answeredCardId);
+        await fetchAndShowCard(answeredCardId, { wait: true });
     } else {
         // Queue already emptied above — just take the card off the screen.
         await broadcastMessageToAllTabs({ type: MSG.HIDE_CARD });
@@ -502,10 +530,24 @@ export async function stopReviewTimer() {
 
 // Undo the last review, giving back the quota point it cost.
 export async function undoLastAnswer() {
-    const { cardQueue = [] } = await chrome.storage.local.get('cardQueue');
-    const beforeId = cardQueue[0]?.cardId ?? null;
+    // Serialized with answerCard: firing guiUndo while a guiAnswerCard op is
+    // still settling is the overlap that crashes Anki (see mirror.js). A fast
+    // Ctrl+Z right after rating therefore WAITS for the answer to finish
+    // rather than racing it — and is never dropped, since undoing twice is a
+    // legitimate thing to ask for.
+    return serializeReviewerOp(doUndoLastAnswer);
+}
 
-    const undone = await undoViaGui(beforeId);
+async function doUndoLastAnswer() {
+    const { cardQueue = [] } = await chrome.storage.local.get('cardQueue');
+    // What is on screen. Mid-advance the queue is deliberately empty (the
+    // rated card is unservable), and a null reference used to make the undo
+    // poll return instantly — so fall back to the card we just rated, which
+    // is also exactly the card undo should bring back.
+    const beforeId = cardQueue[0]?.cardId ?? null;
+    const restoreId = recentAnswer?.cardId ?? null;
+
+    const undone = await undoViaGui(beforeId ?? restoreId, restoreId);
     if (!undone) return;
 
     // Undo legitimately brings the just-rated card back — the re-fetch below
@@ -527,7 +569,9 @@ export async function undoLastAnswer() {
     }
 
     await stopOffscreenAudio();
-    await fetchAndShowCard();
+    // wait: an undo the user can't see didn't happen as far as they're
+    // concerned — this refresh must never be dropped for an in-flight poll.
+    await fetchAndShowCard(null, { wait: true });
 }
 
 // Startup: keep the schedule heartbeat alive across restarts, then apply

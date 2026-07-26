@@ -1,4 +1,4 @@
-# Onboarding Implementation Guide — AnkiConnect All-in-One
+# Onboarding Implementation Guide — TabDeck
 
 > **Status: IMPLEMENTED 2026-07-17** (manifest 2.3). The build follows §4 with minor deltas: `anki-client.js` additionally exports `classifyError`; `setup.js` has a small no-`chrome` guard so a plain-file preview renders the welcome screen; the Advanced port box also shows on the `apikey` screen. §6.1's manual QA (forcing states via AnkiConnect config edits) still needs a human pass — the transport/classifier layer was verified by an automated harness against live AnkiConnect + mock servers (all states).
 
@@ -98,7 +98,7 @@ It is a single page whose `<section>`s are toggled by the diagnosed state. On "w
 Screens, in the order a worst-case new user meets them. Copy is final — use verbatim (interpolations in `{braces}`):
 
 **S1 · `welcome`** (fresh install only)
-> **Welcome to AnkiConnect All-in-One**
+> **Welcome to TabDeck**
 > Review and create Anki cards without leaving your browser. Setup takes about two minutes.
 > [Get started]
 
@@ -175,7 +175,7 @@ Screens, in the order a worst-case new user meets them. Copy is final — use ve
 > **✓ Connected to Anki**
 > AnkiConnect v{n} is responding on port {port}.
 > Default deck for review sessions: [deck dropdown ← `deckNames`, preselect stored `selectedDeck`]
-> Tip: pin the extension — click the puzzle icon in Chrome's toolbar, then the pin next to *AnkiConnect All-in-One*.
+> Tip: pin the extension — click the puzzle icon in Chrome's toolbar, then the pin next to *TabDeck*.
 > [Finish] *(sets `setupCompletedAt`, closes the tab)*
 
 Flow notes:

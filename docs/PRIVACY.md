@@ -1,4 +1,4 @@
-# Privacy Policy — AnkiConnect All-in-One
+# Privacy Policy — TabDeck
 
 _Last updated: 2026-07-18_
 

@@ -1,8 +1,10 @@
-# Handoff — AnkiConnect All-in-One (as of 2026-07-26)
+# Handoff — TabDeck (as of 2026-07-26)
 
-> **Name is unsettled.** `manifest.json` says "AnkiConnect All-in-One", the
-> popup `<title>` says "Anki Flow". A rename is pending (see §6.0) — treat both
-> as placeholders and don't propagate either into new copy.
+> **Name settled 2026-07-26: TabDeck.** Store name is "TabDeck for Anki"
+> (`manifest.name`) — the "for Anki" suffix keeps store search without implying
+> a first-party Anki product; `short_name` and every UI surface say plain
+> "TabDeck". Don't reintroduce "AnkiConnect" or "Chrome" into the name: the
+> first is Alex Yatskov's add-on, the second is against Google brand policy.
 
 For a fresh session picking this up. Read this, then `docs/ARCHITECTURE.md`
 (the plan of record), `docs/TESTING.md` (what still needs a human), and
@@ -18,16 +20,18 @@ ARCHITECTURE.md): Phases 0–1 are committed; Phase 2 (sandboxed two-frame
 renderer) is code-complete but **still unverified by a human, and is now an
 opt-in user setting rather than the default** (§3); Phase 3, Phase 4/5 prep,
 and alpha prep are built on top.
-**56 files are uncommitted** (28 modified, 28 new) on top of `a2ba716`.
-manifest version `2.5`. `npm test` → **131 pass / 1 skipped** (the skip is the
-live-Anki smoke, which runs only when Anki is up) across 18 test files.
-`bash tools/package.sh` → `dist/ankiconnect-all-in-one-v2.5.zip` (83 files).
+Everything through alpha prep is **committed** as of 2026-07-26 (branch
+`phase3-alpha-prep`, on top of `a2ba716`). manifest version `2.5`.
+`npm test` → **141 pass / 1 skipped** (the skip is the live-Anki smoke, which
+runs only when Anki is up) across 20 test files.
+`bash tools/package.sh` → `dist/tabdeck-v2.5.zip`.
 
 Current goal is an **alpha**: hand the unpacked zip to strangers via a Reddit
-post and collect reports (`docs/ALPHA.md`). **The single blocking item is human
-QA of the Phase 2 renderer** (§6.2) — it is now what every tester gets by
-default, so it gates the post, not just the cutover. Nearly everything else that
-can be built without the user has been built.
+post and collect reports (`docs/ALPHA.md`). Renderer QA no longer gates the
+post — classic is the default again and v2 is opt-in (§3), so testers land on
+the path with mileage. What remains is the user's: the three ☐ support
+constants, and running the manual checklists in `docs/TESTING.md`, none of
+which a human has run yet.
 
 ---
 

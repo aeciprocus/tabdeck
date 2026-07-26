@@ -55,6 +55,12 @@ reviewer's card). Manual, with the v2 renderer in a Focus session:
    SAME card must come back (after ≲1s), not "finished for now".
 4. **Undo feel**: rate a card, immediately ⌘Z → the rated card returns without
    a noticeable stall and the quota point comes back.
+5. **Undo actually goes back** (regression): rate a card, wait for the next one
+   to render, then ⌘Z. The RESTORED card must appear immediately. The bug this
+   guards: it kept the new card on screen and the restored one only turned up
+   as the *next* card. Repeat with a fast ⌘Z fired before the next card renders
+   (queue empty mid-advance) — same result, and Anki must not error, since
+   guiUndo is now serialized behind the settling guiAnswerCard.
 5. **Focus start on v2**: with Card display = v2, start a Focus session — the
    first card must appear on its own (no page reload). Guards the poke-buffer
    fix: pokes fired into the still-loading overlay frame used to be dropped

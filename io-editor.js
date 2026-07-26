@@ -311,7 +311,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function buildSvg(rectLines) {
         return `<svg xmlns="http://www.w3.org/2000/svg" width="${natW}" height="${natH}">\n` +
-            ' <!-- Created with AnkiConnect All-in-One -->\n' +
+            ' <!-- Created with TabDeck -->\n' +
             ' <g>\n  <title>Labels</title>\n </g>\n' +
             ' <g>\n  <title>Masks</title>\n' +
             rectLines.join('\n') + (rectLines.length ? '\n' : '') +

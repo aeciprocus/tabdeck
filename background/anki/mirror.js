@@ -160,7 +160,7 @@ export async function answerViaGui(ease) {
 // Re-fetching immediately used to grab the same still-current card, which
 // made Ctrl+Z look like it did nothing. Returns false when there was nothing
 // to undo.
-export async function undoViaGui(beforeCardId) {
+export async function undoViaGui(beforeCardId, expectedCardId = null) {
     const result = await invokeAnkiConnect('guiUndo');
     if (!result) {
         console.warn("MIRROR: guiUndo returned no result (nothing to undo?)");
@@ -168,9 +168,22 @@ export async function undoViaGui(beforeCardId) {
     }
     // Poll before sleeping — a fast undo lands well inside the old 150ms that
     // every Ctrl+Z used to pay before the first check.
+    //
+    // `expectedCardId` (the card being restored) is the DEFINITIVE signal and
+    // is preferred whenever the caller knows it. `beforeCardId` (what was on
+    // screen) is the fallback "it changed" test. When BOTH are unknown we
+    // cannot recognise the landing at all, so we wait out the budget instead
+    // of returning immediately — an early return here re-fetches the card
+    // Anki is still showing, the caller renders it as if nothing happened,
+    // and the restored card only surfaces on some later fetch. That was the
+    // "Ctrl+Z keeps the new card, then inserts the old one next" bug.
     for (let i = 0; i < 10; i++) {
         const cur = await invokeAnkiConnect('guiCurrentCard');
-        if (cur && cur.cardId && cur.cardId !== beforeCardId) break;
+        const landed = cur && cur.cardId && (
+            expectedCardId != null
+                ? cur.cardId === expectedCardId
+                : (beforeCardId != null && cur.cardId !== beforeCardId));
+        if (landed) return true;
         await new Promise(r => setTimeout(r, 150));
     }
     return true;
