@@ -1,10 +1,9 @@
 # Handoff — TabDeck (as of 2026-07-26)
 
-> **Name settled 2026-07-26: TabDeck.** Store name is "TabDeck for Anki"
-> (`manifest.name`) — the "for Anki" suffix keeps store search without implying
-> a first-party Anki product; `short_name` and every UI surface say plain
-> "TabDeck". Don't reintroduce "AnkiConnect" or "Chrome" into the name: the
-> first is Alex Yatskov's add-on, the second is against Google brand policy.
+> **Name settled 2026-07-26: TabDeck.** Store name (`manifest.name`),
+> `short_name`, and every UI surface all say plain "TabDeck" — no "for Anki"
+> suffix. Don't reintroduce "AnkiConnect" or "Chrome" into the name: the first
+> is Alex Yatskov's add-on, the second is against Google brand policy.
 
 For a fresh session picking this up. Read this, then `docs/ARCHITECTURE.md`
 (the plan of record), `docs/TESTING.md` (what still needs a human), and

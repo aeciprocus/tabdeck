@@ -48,9 +48,8 @@ unactionable.
 
 ## 3. Before the post
 
-- [x] ~~Settle the product name~~ — **TabDeck** (2026-07-26). Store name is
-      "TabDeck for Anki" (keeps "Anki" for search without implying a
-      first-party product); `short_name` and every UI surface say "TabDeck".
+- [x] ~~Settle the product name~~ — **TabDeck** (2026-07-26). Store name,
+      `short_name`, and every UI surface all say plain "TabDeck".
 - [x] ~~Commit the working tree.~~ Reports against an uncommitted build can't
       be bisected.
 - [ ] **Deck matrix** (`docs/TESTING.md`, Phase 2 section) — **no longer the
