@@ -1,20 +1,26 @@
 // Ctrl+Z must put the RESTORED card on screen, immediately.
 //
 // Reported bug: "control z doesn't go back — it keeps the new card but then
-// inserts the old card next." Two independent causes, both introduced when
-// the queue started being emptied the moment a rating lands:
+// inserts the old card next." Three independent causes:
 //
 //   1. undoViaGui's landing poll took "current card != what was on screen" as
 //      its signal. Mid-advance the queue is empty, so the reference was null,
 //      the very first poll compared against null and "succeeded" instantly,
 //      and the re-fetch grabbed the card Anki was STILL showing (the new one).
-//      Anki's undo then landed and the restored card surfaced on some later
-//      fetch — exactly "keeps the new card, inserts the old one next".
 //   2. fetchAndShowCard dropped silently whenever any fetch was in flight, so
 //      the post-undo refresh could evaporate with the same visible result.
+//   3. The one that survived fixing 1+2 (verified live on Anki 25.09): while
+//      Anki's window is unfocused — always, during extension use — its
+//      reviewer never repaints after an undo. The collection rolls back but
+//      guiCurrentCard keeps reporting the pre-undo card forever, so ANY
+//      widget-only landing poll times out. undoViaGui now verifies the undo
+//      via the revlog (getReviewsOfCards) and rebuilds the reviewer with
+//      guiDeckReview.
 //
 // Also pinned here: guiUndo must never overlap a settling guiAnswerCard (that
-// overlap is what crashes Anki — see mirror.js).
+// overlap is what crashes Anki — see mirror.js), and an undo that verifiably
+// did NOT remove the review (Ctrl+Z consumed some other op) must not refund a
+// quota point.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { installChromeStub } from './chrome-stub.mjs';
@@ -39,7 +45,14 @@ const CARD = (id) => ({
 // A scriptable stand-in for Anki's reviewer. `showing` is what guiCurrentCard
 // reports; answering/undoing changes it only after `settleMs` of polling, the
 // way Anki's async collection ops actually behave.
-function setup({ showing = 2, settlePolls = 2 } = {}) {
+//
+// `unfocusedReviewer: true` models the real 25.09 background-window behavior:
+// guiUndo rolls the COLLECTION back (revlog row removed, backend queue
+// restored) but the widget — what guiCurrentCard reports — never repaints on
+// its own; only guiDeckReview rebuilds it from the backend queue.
+// `undoSwallowed: true` models Ctrl+Z consuming some other undoable op: the
+// review row never leaves the revlog and nothing is restored.
+function setup({ showing = 2, settlePolls = 2, unfocusedReviewer = false, undoSwallowed = false } = {}) {
     const boot = installChromeStub();
     const tab = { id: 1, url: 'https://example.com/', status: 'complete', active: true };
     boot.chrome.tabs.get = async (id) => {
@@ -58,11 +71,21 @@ function setup({ showing = 2, settlePolls = 2 } = {}) {
     const order = [];
     let inFlightAnswer = false, overlapped = false;
 
+    // Collection model, separate from the widget: the revlog rows per card,
+    // the backend queue's top card, and how many revlog probes an undo takes
+    // to settle collection-side.
+    const revlog = new Map(); // cardId -> [{id: epoch-ms}]
+    let backendTop = showing;
+    let undoSettleProbes = 0, undoRemoves = null;
+
     const handlers = {
         guiAnswerCard: async () => {
             order.push('answer');
             inFlightAnswer = true;
-            // Anki commits on a background thread; the card changes later.
+            // Backend commits the review row, then the widget changes later.
+            (revlog.get(reviewer.showing) ?? revlog.set(reviewer.showing, []).get(reviewer.showing))
+                .push({ id: Date.now() });
+            backendTop = reviewer.showing + 10;
             reviewer.pending = reviewer.showing + 10;
             reviewer.pollsLeft = settlePolls;
             setTimeout(() => { inFlightAnswer = false; }, 0);
@@ -71,8 +94,33 @@ function setup({ showing = 2, settlePolls = 2 } = {}) {
         guiUndo: async () => {
             order.push('undo');
             if (inFlightAnswer) overlapped = true;
-            reviewer.pending = undoTarget;
-            reviewer.pollsLeft = settlePolls;
+            if (!undoSwallowed) {
+                if (!unfocusedReviewer) {
+                    // Focused Anki repaints the widget on its own.
+                    reviewer.pending = undoTarget;
+                    reviewer.pollsLeft = settlePolls;
+                }
+                // The collection op settles after a few probes either way.
+                undoRemoves = undoTarget;
+                undoSettleProbes = settlePolls;
+            }
+            return true;
+        },
+        getReviewsOfCards: async ({ cards }) => {
+            if (undoRemoves != null && undoSettleProbes-- <= 0) {
+                (revlog.get(undoRemoves) || []).pop();
+                backendTop = undoRemoves;
+                undoRemoves = null;
+            }
+            const out = {};
+            for (const c of cards) out[String(c)] = [...(revlog.get(c) || [])];
+            return out;
+        },
+        guiDeckReview: async () => {
+            order.push('deckReview');
+            // Rebuilds the widget from the backend queue.
+            reviewer.showing = backendTop;
+            reviewer.pending = null;
             return true;
         },
         guiCurrentCard: async () => {
@@ -111,6 +159,24 @@ test('undo after the next card rendered restores the previous card on screen', a
     assert.equal(w.store.cardQueue[0]?.cardId, 1, 'restored card is the current card');
     assert.equal(w.shownCards().at(-1), 1, 'restored card was pushed to the tab');
     assert.equal(w.store.sessionState.lockdownCardsCompleted, 3, 'quota point refunded');
+});
+
+test('undo lands even when the reviewer never repaints (unfocused Anki 25.09)', async () => {
+    const w = setup({ showing: 1, unfocusedReviewer: true });
+
+    await answerCard(3, 1);                    // rate card 1 -> card 11 shows
+    assert.equal(w.store.cardQueue[0]?.cardId, 11);
+
+    w.setUndoTarget(1);
+    await undoLastAnswer();
+
+    assert.equal(w.store.cardQueue[0]?.cardId, 1,
+        'restored card must come from the rebuilt reviewer, not the frozen widget');
+    assert.equal(w.shownCards().at(-1), 1);
+    assert.equal(w.store.sessionState.lockdownCardsCompleted, 3, 'quota point refunded');
+    const undoAt = w.order.indexOf('undo');
+    const rebuildAt = w.order.indexOf('deckReview');
+    assert.ok(rebuildAt > undoAt, 'reviewer was rebuilt, after the undo settled');
 });
 
 test('undo mid-advance (queue empty) still waits for the undo to land', async () => {
@@ -165,4 +231,22 @@ test('undo never overlaps a settling answer op', async () => {
     assert.equal(w.overlapped, false, 'guiUndo ran while guiAnswerCard was in flight');
     assert.deepEqual(w.order.slice(0, 2), ['answer', 'undo'],
         'reviewer mutations ran in order, one at a time');
+});
+
+// NOTE: runs LAST on purpose. It deliberately leaves the module-level
+// recentAnswer set (asserted above: the answer stays undoable), and that
+// retained state would otherwise leak into a later test's premise.
+test('an undo that verifiably did not remove the review refunds nothing', async () => {
+    // Ctrl+Z consumed some other undoable op (e.g. a note edit): guiUndo
+    // "succeeds" but the review row never leaves the revlog. The quota must
+    // not be refunded and the reviewer must not be torn down.
+    const w = setup({ showing: 1, unfocusedReviewer: true, undoSwallowed: true });
+
+    await answerCard(3, 1);                    // quota 3 -> 4, card 11 shows
+    await undoLastAnswer();
+
+    assert.equal(w.store.sessionState.lockdownCardsCompleted, 4, 'no quota refund');
+    assert.equal(w.order.includes('deckReview'), false, 'no reviewer rebuild');
+    assert.equal(w.shownCards().at(-1), 11, 'screen keeps the current card');
+    assert.ok(w.store.lastAnswer, 'the answer stays undoable for a later Ctrl+Z');
 });

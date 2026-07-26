@@ -47,6 +47,12 @@ function serializeReviewerOp(fn) {
 let recentAnswer = null; // { cardId, at }
 const RECENT_ANSWER_WINDOW_MS = 2000;
 
+// The undo landing check (undoViaGui) needs the answered card + time, and the
+// MV3 worker can die between an answer and the Ctrl+Z that undoes it — so a
+// persisted twin of recentAnswer backs the module variable. TTL'd on read: a
+// leftover from yesterday must not drive today's landing verification.
+const LAST_ANSWER_TTL_MS = 6 * 60 * 60 * 1000;
+
 // --- Queue Management (Simplified for Mirror Mode) ---
 export async function saveQueue(queue) {
     await chrome.storage.local.set({ cardQueue: queue });
@@ -263,6 +269,7 @@ async function doAnswerCard(ease, expectedCardId) {
 
     console.log("SESSION: Card answered successfully.");
     recentAnswer = { cardId: answeredCardId, at: Date.now() };
+    await chrome.storage.local.set({ lastAnswer: recentAnswer });
 
     // The rated card must never be servable again: empty the queue BEFORE the
     // progress broadcast below. The v2 shell re-pulls GET_CURRENT_CARD on
@@ -539,20 +546,33 @@ export async function undoLastAnswer() {
 }
 
 async function doUndoLastAnswer() {
-    const { cardQueue = [] } = await chrome.storage.local.get('cardQueue');
+    const { cardQueue = [], selectedDeck = null, lastAnswer = null } =
+        await chrome.storage.local.get(['cardQueue', 'selectedDeck', 'lastAnswer']);
     // What is on screen. Mid-advance the queue is deliberately empty (the
     // rated card is unservable), and a null reference used to make the undo
     // poll return instantly — so fall back to the card we just rated, which
     // is also exactly the card undo should bring back.
     const beforeId = cardQueue[0]?.cardId ?? null;
-    const restoreId = recentAnswer?.cardId ?? null;
+    // The card the undo restores: module state when the worker lived through
+    // the answer, else the persisted twin (TTL'd).
+    const last = recentAnswer ??
+        ((lastAnswer && Date.now() - lastAnswer.at < LAST_ANSWER_TTL_MS) ? lastAnswer : null);
+    const restoreId = last?.cardId ?? null;
 
-    const undone = await undoViaGui(beforeId ?? restoreId, restoreId);
+    // deckName lets undoViaGui rebuild Anki's reviewer when the collection
+    // rolled back but the unfocused window never repainted (see mirror.js —
+    // that stale widget was "Ctrl+Z keeps the new card" all along).
+    const undone = await undoViaGui(beforeId ?? restoreId, restoreId, {
+        deckName: selectedDeck, answeredAtMs: last?.at ?? null,
+    });
     if (!undone) return;
 
     // Undo legitimately brings the just-rated card back — the re-fetch below
-    // must not treat it as stale and sit out the grace poll.
+    // must not treat it as stale and sit out the grace poll. The persisted
+    // twin is spent too: a second Ctrl+Z undoes an OLDER answer this state
+    // knows nothing about.
     recentAnswer = null;
+    await chrome.storage.local.remove('lastAnswer');
 
     // Undoing "un-answers" a card, so give the quota point back — otherwise
     // the user pays one extra card for every undo.

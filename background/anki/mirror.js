@@ -154,39 +154,94 @@ export async function answerViaGui(ease) {
     return result === true;
 }
 
-// Undo the last review. Anki performs the undo asynchronously, so guiUndo
-// returning true only means "undo started" — poll guiCurrentCard until the
-// card on screen actually changes (bounded) before the caller re-fetches.
-// Re-fetching immediately used to grab the same still-current card, which
-// made Ctrl+Z look like it did nothing. Returns false when there was nothing
-// to undo.
-export async function undoViaGui(beforeCardId, expectedCardId = null) {
+// Undo the last review. Two hard-won facts about Anki's undo (verified live
+// against Anki 25.09 + AnkiConnect):
+//
+//   1. It is ASYNC — guiUndo returns as soon as mw.undo() is called; the
+//      collection op (revlog row removed, study queue restored) settles on a
+//      background thread afterwards.
+//   2. While Anki's window is UNFOCUSED, the reviewer widget NEVER repaints
+//      after an undo: the collection is correctly rolled back, but
+//      reviewer.card — which is what guiCurrentCard reports and what
+//      guiAnswerCard rates — keeps the pre-undo card until Anki regains
+//      focus. During extension use Anki is always a background window, so
+//      "poll guiCurrentCard until it changes" never lands. (Answering does
+//      not have this problem: its own success callback advances the widget
+//      regardless of focus. The asymmetry is Anki's, not ours.)
+//
+// The landing protocol is therefore two-phase:
+//   Phase 1 — poll BOTH observables: the widget flipping to the restored
+//   card (instant when Anki happens to be focused), and the answered card's
+//   revlog row vanishing (the collection truth that works unfocused; needs
+//   `expectedCardId` + `answeredAtMs`).
+//   Phase 2 — if only the collection confirmed, rebuild the reviewer with
+//   guiDeckReview so it re-serves from the restored queue. Only run after
+//   the settle is confirmed or the full poll budget elapsed: tearing the
+//   reviewer down mid-op is the crash documented at the top of this file.
+//
+// Returns false when the undo verifiably didn't happen: guiUndo reported
+// nothing to undo, or the review row is STILL in the revlog after the budget
+// (Ctrl+Z consumed some other undoable op, e.g. a note edit). The caller
+// must then not refund a quota point or pretend a card came back.
+export async function undoViaGui(beforeCardId, expectedCardId = null,
+    { deckName = null, answeredAtMs = null } = {}) {
     const result = await invokeAnkiConnect('guiUndo');
     if (!result) {
         console.warn("MIRROR: guiUndo returned no result (nothing to undo?)");
         return false;
     }
-    // Poll before sleeping — a fast undo lands well inside the old 150ms that
-    // every Ctrl+Z used to pay before the first check.
-    //
-    // `expectedCardId` (the card being restored) is the DEFINITIVE signal and
-    // is preferred whenever the caller knows it. `beforeCardId` (what was on
-    // screen) is the fallback "it changed" test. When BOTH are unknown we
-    // cannot recognise the landing at all, so we wait out the budget instead
-    // of returning immediately — an early return here re-fetches the card
-    // Anki is still showing, the caller renders it as if nothing happened,
-    // and the restored card only surfaces on some later fetch. That was the
-    // "Ctrl+Z keeps the new card, then inserts the old one next" bug.
+
+    // Poll before sleeping — a fast landing (focused Anki) is well inside the
+    // 150ms the old code slept before its first check. When neither signal is
+    // recognisable (no expected card, nothing on screen) we wait out the
+    // budget rather than return early — an early return re-fetches the card
+    // Anki is still showing and Ctrl+Z looks like it did nothing.
+    const canVerifyCollection = expectedCardId != null && answeredAtMs != null;
+    let collectionSettled = false;
+    let sawReviewStillPresent = false;
     for (let i = 0; i < 10; i++) {
+        if (i > 0) await new Promise(r => setTimeout(r, 150));
         const cur = await invokeAnkiConnect('guiCurrentCard');
-        const landed = cur && cur.cardId && (
+        const widgetLanded = cur && cur.cardId && (
             expectedCardId != null
                 ? cur.cardId === expectedCardId
                 : (beforeCardId != null && cur.cardId !== beforeCardId));
-        if (landed) return true;
-        await new Promise(r => setTimeout(r, 150));
+        if (widgetLanded) return true;
+        if (canVerifyCollection) {
+            const probe = await reviewRowProbe(expectedCardId, answeredAtMs);
+            if (probe === 'gone') { collectionSettled = true; break; }
+            if (probe === 'present') sawReviewStillPresent = true;
+        }
+    }
+
+    if (!collectionSettled && sawReviewStillPresent) {
+        console.warn("MIRROR: undo did not remove the review — Ctrl+Z hit some other op?");
+        return false;
+    }
+
+    // Collection rolled back (or nothing was verifiable and the settle window
+    // has elapsed) but the widget is stale — rebuild the reviewer so it
+    // re-serves from the restored queue.
+    if (deckName) {
+        await forceDeckReview(deckName);
+        await getCurrentCardAfterReview(10, 150, beforeCardId);
     }
     return true;
+}
+
+// Collection-truth probe for the undo landing: is the review made at
+// ~answeredAtMs gone from the card's revlog? The 3s slack absorbs the gap
+// between the op committing the row and answerViaGui returning. A row from a
+// legitimately earlier rating of the same card inside the slack only delays
+// phase 2 by the poll budget — it cannot corrupt the outcome. 'unknown'
+// (Anki unreachable, or an AnkiConnect too old for getReviewsOfCards) keeps
+// the caller on the wait-out-the-budget path instead of failing the undo.
+async function reviewRowProbe(cardId, answeredAtMs) {
+    const res = await invokeAnkiConnect('getReviewsOfCards', { cards: [cardId] });
+    const rows = res?.[String(cardId)];
+    if (!Array.isArray(rows)) return 'unknown';
+    const cutoff = answeredAtMs - 3000;
+    return rows.some(r => (r?.id || 0) >= cutoff) ? 'present' : 'gone';
 }
 
 // Push finished reviews back to AnkiWeb.
