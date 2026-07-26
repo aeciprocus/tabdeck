@@ -6,6 +6,7 @@ import { sendMessage, waitForTabComplete } from '../tabs.js';
 import { injectLockdownOverlay } from './lockdown.js';
 import { fetchAndShowCard } from '../session.js';
 import { updateSession } from '../session-state.js';
+import { isDisclosureAccepted } from '../disclosure.js';
 
 // Grant the timed unlock token a blacklist session was reviewing toward and
 // tear the session state down. Shared by the quota-met path (earned it) and
@@ -30,6 +31,14 @@ export async function grantBlacklistUnlock(session) {
 // answerCard knows to grant a per-pattern unlock token instead of starting the
 // usual inter-lockdown break timer.
 export async function startBlacklistReview(tabId, entry) {
+    // Consent gate: the blacklist may not lock anything before the Focus
+    // disclosure was accepted. No token is granted either — the gate is
+    // simply inert until consent exists.
+    if (!(await isDisclosureAccepted())) {
+        console.log(`BLACKLIST: '${entry.pattern}' hit ignored — Focus disclosure not accepted yet.`);
+        return;
+    }
+
     // Pre-flight: if the user has nothing left to review, there is nothing to
     // gate the site behind. Grant the unlock instead of trapping them in an
     // empty session that instantly ends in a "finished for the day" toast and

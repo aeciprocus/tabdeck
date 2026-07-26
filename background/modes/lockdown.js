@@ -7,6 +7,8 @@ import { sendMessage, broadcastMessageToAllTabs } from '../tabs.js';
 import { playChime } from '../audio.js';
 import { fetchAndShowCard } from '../session.js';
 import { getSession, updateSession } from '../session-state.js';
+import { isDisclosureAccepted } from '../disclosure.js';
+import { activeFocusSettings } from './focus-settings.js';
 
 // When the user bails on a session with Emergency Unlock, the NEXT lockdown
 // session's card quota is multiplied by this factor. Cleared only once that
@@ -19,12 +21,20 @@ export const LOCKDOWN_DEBT_MULTIPLIER = 2;
 // the session begins as soon as cards come due — otherwise the overlay would
 // trap the user with nothing to answer.
 export async function engageLockdownSession() {
-    const [{ cardsPerLockdown, selectedDeck }, { lockdownActive, lockdownDebt }] =
+    const [{ selectedDeck }, { lockdownActive, lockdownDebt }] =
         await Promise.all([
-            chrome.storage.local.get(['cardsPerLockdown', 'selectedDeck']),
+            chrome.storage.local.get(['selectedDeck']),
             getSession(),
         ]);
     if (lockdownActive) return true; // already in a session
+
+    // Consent gate (defense in depth — the popup and evaluateSchedule gate
+    // first): nothing may lock the screen before the Focus disclosure was
+    // accepted once. No recheck alarm either; the chain simply stops.
+    if (!(await isDisclosureAccepted())) {
+        console.warn('LOCKDOWN: engagement blocked — Focus disclosure not accepted yet (disclosure.html).');
+        return false;
+    }
 
     const ready = selectedDeck ? await deckHasCardReady(selectedDeck) : false;
     if (!ready) {
@@ -33,11 +43,15 @@ export async function engageLockdownSession() {
         return false;
     }
 
+    // Quota comes from the schedule slot's Focus profile when one is active,
+    // otherwise from the popup's Focus tab (manual sessions).
+    const focus = await activeFocusSettings();
+
     // Debt penalty: if the user bailed out of a previous session with Emergency
     // Unlock, this session's quota is multiplied. The debt isn't cleared until
     // this bigger session is actually completed (see the quota-met branch in
     // answerCard), so a skip always costs 2× the cards and can't be chained.
-    const baseQuota = parseInt(cardsPerLockdown) || 5;
+    const baseQuota = focus.cards;
     const totalCards = lockdownDebt
         ? Math.ceil(baseQuota * LOCKDOWN_DEBT_MULTIPLIER)
         : baseQuota;

@@ -132,6 +132,24 @@
         .sched-cell.on-hour { border-top-color:rgba(128,128,128,0.45); }
         .sched-cell.on { background:var(--black); }
 
+        /* --- Focus profiles --- */
+        #profile-bar { display:flex; flex-wrap:wrap; gap:6px; }
+        .profile-chip {
+            display:inline-flex; align-items:center; gap:6px;
+            padding:4px 9px; border-radius:999px;
+            border:1px solid var(--border); background:transparent;
+            font-size:11.5px; color:var(--text); cursor:pointer;
+            font-family:inherit;
+        }
+        .profile-chip .dot { width:9px; height:9px; border-radius:50%; flex:0 0 auto; }
+        .profile-chip .meta { color:var(--text-secondary); font-size:10.5px; }
+        .profile-chip.selected { border-color:var(--black); background:var(--hover); font-weight:600; }
+        .pe-color {
+            width:18px; height:18px; border-radius:50%; padding:0;
+            border:2px solid transparent; cursor:pointer;
+        }
+        .pe-color.selected { border-color:var(--text); }
+
         h2 {
             font-size: 12px;
             font-weight: 600;
@@ -231,6 +249,34 @@
         }
         .checkbox-row input { margin-right: 8px; cursor: pointer; }
         .checkbox-row span { font-size: 13px; }
+
+        /* --- Toggle switch (settings with two named states, where a bare
+               checkbox reads as "on/off" rather than "A or B") --- */
+        .switch-row {
+            display: flex; align-items: center; justify-content: space-between;
+            gap: 12px; padding: 6px 0; cursor: pointer;
+        }
+        .switch-row .switch-label { font-size: 13px; }
+        .switch {
+            position: relative; flex: 0 0 auto;
+            width: 34px; height: 20px;
+        }
+        .switch input { position: absolute; opacity: 0; width: 0; height: 0; }
+        .switch .track {
+            position: absolute; inset: 0;
+            background: var(--border); border-radius: 999px;
+            transition: background 0.15s ease;
+        }
+        .switch .thumb {
+            position: absolute; top: 2px; left: 2px;
+            width: 16px; height: 16px; border-radius: 50%;
+            background: var(--bg);
+            box-shadow: 0 1px 3px rgba(0,0,0,0.35);
+            transition: transform 0.15s ease;
+        }
+        .switch input:checked ~ .track { background: var(--black); }
+        .switch input:checked ~ .thumb { transform: translateX(14px); }
+        .switch input:focus-visible ~ .track { outline: 2px solid var(--black); outline-offset: 2px; }
 
         /* --- Status Bar (Footer) --- */
         .status-footer {
@@ -404,6 +450,10 @@
 
     <div id="tab-lockdown" class="tab-content">
         <h2>Quota & Timing</h2>
+        <div class="help-muted" style="font-size:11px; color: var(--text-secondary); margin: -4px 0 6px 0;">
+            Used when you start Focus yourself. Scheduled blocks use their own
+            <b>Focus profile</b> (Schedule tab).
+        </div>
         <div class="timer-row" style="margin-bottom: 8px;">
             <div class="timer-group">
                 <input type="number" id="cards-per-lockdown" value="10" min="1">
@@ -442,10 +492,46 @@
             Paint when Focus mode runs — <b>filled = blocking</b>, empty = free.
             Click-drag to paint; click a day or time label to fill a whole column or row.
         </p>
+        <h2>Focus profiles</h2>
+        <div class="help-muted" style="font-size:11px; color: var(--text-secondary); margin: -4px 0 6px 0;">
+            Each profile is a quota + break length. Pick one, then paint the times it should run.
+            Painting a block with its own profile again clears it.
+        </div>
+        <div id="profile-bar"></div>
+        <div style="display:flex; gap:8px; margin-top:6px;">
+            <button id="profile-add-btn" class="btn" style="width:auto; margin-top:0; padding:4px 10px; font-size:12px;">+ New profile</button>
+            <button id="profile-edit-btn" class="btn" style="width:auto; margin-top:0; padding:4px 10px; font-size:12px;">Edit selected</button>
+        </div>
+
+        <div id="profile-editor" hidden style="border:1px solid var(--border); border-radius:var(--radius); padding:10px; margin-top:8px;">
+            <input type="text" id="pe-name" placeholder="Profile name" style="margin-bottom:6px;">
+            <div class="timer-row">
+                <div class="timer-group">
+                    <input type="number" id="pe-cards" min="1" value="10">
+                    <div class="timer-label">CARDS</div>
+                </div>
+                <div class="timer-group">
+                    <input type="number" id="pe-min" min="0" value="5">
+                    <div class="timer-label">BREAK (MIN)</div>
+                </div>
+                <div class="timer-group">
+                    <input type="number" id="pe-sec" min="0" max="59" value="0">
+                    <div class="timer-label">BREAK (SEC)</div>
+                </div>
+            </div>
+            <div id="pe-colors" style="display:flex; gap:6px; margin:6px 0 10px;"></div>
+            <div style="display:flex; gap:8px;">
+                <button id="pe-save" class="btn btn-primary" style="width:auto; margin-top:0; padding:5px 14px; font-size:12px;">Save</button>
+                <button id="pe-cancel" class="btn" style="width:auto; margin-top:0; padding:5px 12px; font-size:12px;">Cancel</button>
+                <button id="pe-delete" class="btn btn-danger" style="width:auto; margin-top:0; padding:5px 12px; font-size:12px; margin-left:auto;">Delete</button>
+            </div>
+        </div>
+
+        <h2>When it runs</h2>
         <div class="sched-toolbar">
             <button id="workdays-schedule-btn" class="btn" style="width:auto; margin-top:0; padding:4px 10px; font-size:12px;">Weekdays 9–5</button>
             <button id="clear-schedule-btn" class="btn" style="width:auto; margin-top:0; padding:4px 10px; font-size:12px;">Clear</button>
-            <span class="sched-legend"><span class="sw on"></span>blocking</span>
+            <span class="sched-legend" id="sched-legend"></span>
         </div>
         <div id="schedule-grid"></div>
         <div style="display:flex; align-items:center; gap:10px; margin-top:10px;">
@@ -460,18 +546,21 @@
     </div>
 
     <div id="tab-settings" class="tab-content">
-        <h2>Review</h2>
-        <label class="checkbox-row">
-            <input type="checkbox" id="one-by-one-checkbox">
-            <span>One-by-One Cloze (press N to reveal)</span>
+        <h2>Card display</h2>
+        <label class="switch-row">
+            <span class="switch-label">Full deck support <span style="color:var(--text-secondary);">(beta)</span></span>
+            <span class="switch">
+                <input type="checkbox" id="renderer-toggle">
+                <span class="track"></span>
+                <span class="thumb"></span>
+            </span>
         </label>
+        <div id="renderer-help" style="font-size:11px; color:var(--text-secondary); margin-bottom:4px;"></div>
+
+        <h2>Review</h2>
         <label class="checkbox-row">
             <input type="checkbox" id="autoplay-audio-checkbox" checked>
             <span>Auto-play card audio</span>
-        </label>
-        <label class="checkbox-row">
-            <input type="checkbox" id="note-css-checkbox">
-            <span>Use note type's card styling (fonts &amp; backgrounds)</span>
         </label>
         <label class="checkbox-row">
             <input type="checkbox" id="show-tags-checkbox">
@@ -493,6 +582,10 @@
                 <div class="timer-label">RESUME DELAY (MIN)</div>
             </div>
         </div>
+        <label class="checkbox-row">
+            <input type="checkbox" id="chime-checkbox" checked>
+            <span>Play a chime when a session completes</span>
+        </label>
 
         <h2>Connection</h2>
         <div class="timer-row" style="margin-top: 4px;">
@@ -505,7 +598,8 @@
                style="width:100%; box-sizing:border-box; padding:6px 8px; border:1px solid var(--border); border-radius:var(--radius); font-size:13px; background:transparent; color:var(--text); margin-bottom:8px;">
         <button id="open-setup-btn" class="btn">Open connection setup…</button>
 
-        <h2>Whitelist (Focus exemptions)</h2>
+        <h2 style="display:flex; justify-content:space-between; align-items:center;"><span>Whitelist (Focus exemptions)</span>
+            <button id="wl-add-current" class="btn" style="width:auto; margin:0; padding:2px 8px; font-size:11px;">+ current site</button></h2>
         <div class="help-muted" style="font-size:11px; color: var(--text-secondary); margin: -4px 0 6px 0;">
             Hosts that bypass Focus lockdown. One per line.
         </div>
@@ -513,13 +607,25 @@
             style="width:100%; box-sizing:border-box; padding:6px 8px; border:1px solid var(--border); border-radius:var(--radius); font:13px ui-monospace,Menlo,monospace; background:transparent; color:var(--text); resize:vertical;"
             placeholder="github.com&#10;stackoverflow.com"></textarea>
 
-        <h2>Blacklist (Gate behind cards)</h2>
+        <h2 style="display:flex; justify-content:space-between; align-items:center;"><span>Blacklist (Gate behind cards)</span>
+            <button id="bl-add-current" class="btn" style="width:auto; margin:0; padding:2px 8px; font-size:11px;">+ current site</button></h2>
         <div class="help-muted" style="font-size:11px; color: var(--text-secondary); margin: -4px 0 6px 0;">
             Sites you must earn with cards. Format: <code>hostname&nbsp;quota&nbsp;minutes</code> per line.
         </div>
         <textarea id="blacklist-input" rows="3"
             style="width:100%; box-sizing:border-box; padding:6px 8px; border:1px solid var(--border); border-radius:var(--radius); font:13px ui-monospace,Menlo,monospace; background:transparent; color:var(--text); resize:vertical;"
             placeholder="youtube.com 5 30&#10;twitter.com 3 15"></textarea>
+
+        <h2>Maintenance</h2>
+        <button id="reset-state-btn" class="btn btn-danger">Reset extension state…</button>
+        <div style="font-size:11px; color:var(--text-secondary); margin-top:4px;">
+            Clears a stuck session and removes the overlay everywhere. Settings and skip debt are kept.
+        </div>
+        <button class="btn" data-copy-diagnostics style="margin-top:8px;">Copy diagnostics</button>
+        <div style="font-size:11px; color:var(--text-secondary); margin-top:4px;">
+            Copies a technical summary to your clipboard for a bug report. No card
+            content, deck names, or browsing history — paste it and read it first.
+        </div>
     </div>
 
     <div id="tab-help" class="tab-content">
@@ -552,7 +658,7 @@
 
         <div class="help-section">
             <h2>What's Supported</h2>
-            <p class="muted">LaTeX (<code>\(...\)</code>, <code>\[...\]</code>, <code>[$]…[/$]</code>, <code>&lt;anki-mathjax&gt;</code>), card audio (auto-play + buttons), type-in-the-answer cards with Anki-style diff, image occlusion review (Reveal Answer / Reveal All) and creation (right-click an image), in-session field editing (✏️ bottom-left of the card), and an optional tag strip + note-type card styling (see Settings).</p>
+            <p class="muted">LaTeX (<code>\(...\)</code>, <code>\[...\]</code>, <code>[$]…[/$]</code>, <code>&lt;anki-mathjax&gt;</code>), card audio (auto-play + buttons), type-in-the-answer cards with Anki-style diff, image occlusion review (Reveal Answer / Reveal All) and creation (right-click an image), in-session field editing (Edit, bottom-left of the card), and an optional tag strip (see Settings). Decks whose templates run JavaScript need <b>Card display → Full deck support</b>.</p>
         </div>
 
         <div class="help-section">
@@ -571,16 +677,42 @@
             <p class="muted"><b>Equations not rendering</b> — math is rendered with bundled KaTeX. Reload the extension if you just updated.</p>
             <p class="muted"><b>Security software</b> can block Anki's local server — allow Anki if your firewall asks.</p>
         </div>
+
+        <div class="help-section">
+            <h2>About &amp; bug reports</h2>
+            <p class="muted">Version <b id="about-version">—</b> · <span id="about-renderer">—</span></p>
+            <button id="report-bug-btn" class="btn btn-primary" style="margin-top:2px; display:none;">Report a bug</button>
+            <button class="btn" data-copy-diagnostics style="margin-top:6px;">Copy diagnostics only</button>
+            <div style="font-size:11px; color:var(--text-secondary); margin:4px 0 8px;">
+                “Report a bug” copies a technical summary to your clipboard and opens
+                the report form — paste it in. It describes the extension's state
+                (versions, connection, session, recent errors) and contains no card
+                content, deck names, or browsing history. Nothing is sent
+                automatically; you choose what to paste.
+            </div>
+            <div id="about-links" style="font-size:12px;"></div>
+        </div>
     </div>
 
     <div id="tab-add" class="tab-content">
-        <select id="model-selector" style="margin-bottom: 12px;"><option>Loading Models...</option></select>
+        <div class="timer-row" style="margin-bottom: 12px;">
+            <div class="timer-group">
+                <select id="model-selector" style="margin-bottom: 0;"><option>Loading Models...</option></select>
+                <div class="timer-label">TYPE</div>
+            </div>
+            <div class="timer-group">
+                <select id="create-deck-selector" style="margin-bottom: 0;"><option>Loading...</option></select>
+                <div class="timer-label">DECK</div>
+            </div>
+        </div>
         
         <div id="global-toolbar">
             <button class="tool-btn" id="bold-btn"><b>B</b></button>
             <button class="tool-btn" id="italic-btn"><i>I</i></button>
             <button class="tool-btn" id="underline-btn"><u>U</u></button>
-            <button class="tool-btn" id="list-ul-btn">•</button>
+            <button class="tool-btn" id="sup-btn" title="Superscript">x<sup>2</sup></button>
+            <button class="tool-btn" id="sub-btn" title="Subscript">x<sub>2</sub></button>
+            <button class="tool-btn" id="list-ul-btn" title="Bullet list">•</button>
             <button class="tool-btn" id="latex-inline-btn">∫x</button>
             <button class="tool-btn" id="remove-format-btn">✕</button>
         </div>
@@ -591,6 +723,7 @@
 
         <input type="text" id="tags-input" placeholder="Tags...">
         <button id="add-btn" class="btn btn-primary">Add Card</button>
+        <div id="add-status" style="font-size:12px; margin-top:6px; min-height:16px;"></div>
 
         <h2>Image Occlusion</h2>
         <button id="io-screenshot-btn" class="btn">📷 Occlude a screenshot of this page</button>
@@ -612,6 +745,9 @@
             <span class="count-pill count-review" id="footer-review">·</span>
         </div>
         <div style="display:flex; align-items:center;">
+             <button id="footer-version" title="Version — click for bug reporting"
+                     style="background:none; border:none; padding:0 2px; font-size:10px;
+                            color:var(--text-secondary); cursor:pointer; font-variant-numeric:tabular-nums;"></button>
              <button id="sync-btn" title="Sync Anki">↻</button>
              <div id="daily-stats" style="font-weight:600; font-size:12px; margin-left:8px; cursor:default;" title="Cards finished today (resets 4AM)">
                 📊 0
@@ -620,6 +756,9 @@
     </div>
 
     <script src="background/anki/client.js"></script>
+    <script src="shared/focus-profiles.js"></script>
+    <script src="shared/support.js"></script>
+    <script src="shared/diagnostics.js"></script>
     <script src="popup.js"></script>
 </body>
 </html>

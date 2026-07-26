@@ -22,9 +22,60 @@ export function setupContextMenus() {
     });
 }
 
+// The handoff is transient, so it lives in chrome.storage.session (memory-only,
+// 10 MB quota on Chrome ≥112) rather than storage.local — this was the sole
+// reason the unlimitedStorage permission existed (ARCHITECTURE §8; the
+// permission itself is dropped once the legacy card path goes away).
+// Capped with headroom: an arbitrary right-clicked image can be huge, and an
+// over-quota set() would otherwise throw and eat the handoff.
+const PAYLOAD_BYTE_LIMIT = 8 * 1024 * 1024;
+
 async function openIoEditor(payload) {
-    await chrome.storage.local.set({ ioEditorPayload: payload });
+    if (payload.dataUrl && payload.dataUrl.length > PAYLOAD_BYTE_LIMIT) {
+        try {
+            payload = { ...payload, dataUrl: await shrinkDataUrl(payload.dataUrl) };
+        } catch (e) {
+            payload = {
+                ...payload,
+                dataUrl: null,
+                error: 'image too large to hand over — paste or choose a file instead',
+            };
+        }
+    }
+    await chrome.storage.session.set({ ioEditorPayload: payload });
     await chrome.tabs.create({ url: chrome.runtime.getURL('io-editor.html') });
+}
+
+function blobToDataUrl(blob) {
+    return new Promise(async (resolve, reject) => {
+        try {
+            const bytes = new Uint8Array(await blob.arrayBuffer());
+            let binary = '';
+            const chunk = 0x8000;
+            for (let i = 0; i < bytes.length; i += chunk) {
+                binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+            }
+            resolve(`data:${blob.type || 'image/png'};base64,${btoa(binary)}`);
+        } catch (e) { reject(e); }
+    });
+}
+
+// Re-encode an oversized image as JPEG (long edge capped at 4096 px) with
+// OffscreenCanvas — service workers have no DOM canvas. Throws if the result
+// is still over the limit; the caller falls back to the paste/upload path.
+async function shrinkDataUrl(dataUrl) {
+    const blob = await (await fetch(dataUrl)).blob();
+    const bmp = await createImageBitmap(blob);
+    const scale = Math.min(1, 4096 / Math.max(bmp.width, bmp.height));
+    const canvas = new OffscreenCanvas(
+        Math.max(1, Math.round(bmp.width * scale)),
+        Math.max(1, Math.round(bmp.height * scale)),
+    );
+    canvas.getContext('2d').drawImage(bmp, 0, 0, canvas.width, canvas.height);
+    const out = await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.85 });
+    const shrunk = await blobToDataUrl(out);
+    if (shrunk.length > PAYLOAD_BYTE_LIMIT) throw new Error('image still too large after re-encode');
+    return shrunk;
 }
 
 // Fetch an image URL in the worker (host_permissions cover it) and return a
@@ -33,14 +84,7 @@ async function fetchImageAsDataUrl(url) {
     if (url.startsWith('data:')) return url;
     const resp = await fetch(url);
     if (!resp.ok) throw new Error(`HTTP ${resp.status} fetching image`);
-    const blob = await resp.blob();
-    const bytes = new Uint8Array(await blob.arrayBuffer());
-    let binary = '';
-    const chunk = 0x8000;
-    for (let i = 0; i < bytes.length; i += chunk) {
-        binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
-    }
-    return `data:${blob.type || 'image/png'};base64,${btoa(binary)}`;
+    return blobToDataUrl(await resp.blob());
 }
 
 export async function handleIoMenuClick(info, tab) {

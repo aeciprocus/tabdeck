@@ -37,6 +37,77 @@
         return !!(shadowRoot && shadowRoot.getElementById('anki-field-editor'));
     }
 
+    // ---- Orphan watchdog (extension reloaded/updated under a live page) ----
+    // Reloading or updating the extension invalidates this content script's
+    // context: every chrome.* call throws "Extension context invalidated",
+    // but our DOM — overlay, backdrop, capture-phase key listeners (including
+    // the one that blocks F5!) — survives. In Focus mode that's a zombie lock
+    // whose buttons are all dead. Policy: FAIL OPEN. Detect the orphaned
+    // state, tear our UI out of the page, release the blocked keys/media, and
+    // tell the user to reload — a fresh content script arrives with the page
+    // load and the background re-asserts the session (tabs.onUpdated).
+    let orphanTornDown = false;
+    let orphanWatchdog = null;
+
+    function extensionAlive() {
+        try { return !!(chrome.runtime && chrome.runtime.id); } catch (_) { return false; }
+    }
+
+    function orphanTeardown() {
+        if (orphanTornDown) return;
+        orphanTornDown = true;
+        // console.log, not warn: this is an expected lifecycle event (every
+        // extension reload/update orphans every live content script), and
+        // chrome://extensions collects warn/error into its Errors panel — where
+        // one routine reload buries real failures under a line per open tab.
+        console.log('CONTENT: extension context invalidated — removing overlay (fail-open).');
+        try { clearInterval(orphanWatchdog); } catch (_) {}
+        try { document.removeEventListener('keydown', blockEscapeKeys, true); } catch (_) {}
+        try { document.removeEventListener('keydown', handleSpacebarShortcut, true); } catch (_) {}
+        try { document.removeEventListener('keydown', handleAnswerShortcuts, true); } catch (_) {}
+        try { releaseBackgroundMedia(); } catch (_) {}
+        try { unlockPageScroll(); } catch (_) {}
+        try { oneByOneInstance?.dispose(); } catch (_) {}
+        isLockdownActive = false;
+        try {
+            const host = document.getElementById('anki-review-container-host');
+            if (host) host.remove();
+        } catch (_) {}
+        shadowHost = null;
+        shadowRoot = null;
+        try { v2Unmount(); } catch (_) {}
+        showOrphanNotice();
+    }
+
+    function showOrphanNotice() {
+        try {
+            const n = document.createElement('div');
+            n.textContent = 'Anki extension was updated — reload this page to continue reviewing.';
+            n.style.cssText = 'position:fixed;bottom:20px;right:20px;z-index:2147483647;' +
+                'background:#2e2e2e;color:#fff;padding:10px 14px;border-radius:8px;' +
+                'font:13px -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;' +
+                'box-shadow:0 8px 30px rgba(0,0,0,0.35);max-width:320px;line-height:1.4;';
+            document.documentElement.appendChild(n);
+            setTimeout(() => n.remove(), 12000);
+        } catch (_) {}
+    }
+
+    // Gate for user-triggered entry points. DOM listeners registered by an
+    // orphaned script keep firing forever — this neutralizes them on first
+    // touch instead of letting them throw uncaught errors.
+    function ensureAlive() {
+        if (extensionAlive()) return true;
+        orphanTeardown();
+        return false;
+    }
+
+    // And if the user never presses anything (just stares at a dead lock),
+    // sweep periodically while any of our UI is mounted.
+    orphanWatchdog = setInterval(() => {
+        const uiMounted = !!document.getElementById('anki-review-container-host') || !!v2Frame;
+        if (uiMounted && !extensionAlive()) orphanTeardown();
+    }, 20000);
+
     // Re-clamp the floating card into the current viewport. Called when the
     // host window is resized (e.g., user enters split-screen) so the card
     // doesn't end up off-screen with stale top/left values.
@@ -628,22 +699,12 @@
         const answerEl = shadowRoot.getElementById('anki-answer');
         if (!answerEl) return;
 
-        // chrome.storage rejects with "Extension context invalidated" if the
-        // extension was reloaded while this content script is still alive.
-        // Treat it as "feature off" instead of letting it bubble up and break
-        // the rest of showCard's flow.
-        let oneByOneCloze;
-        try {
-            ({ oneByOneCloze } = await chrome.storage.local.get('oneByOneCloze'));
-        } catch (e) {
-            console.warn('CONTENT: storage unavailable (context invalidated?) — skipping 1-by-1');
-            return;
-        }
-        if (!oneByOneCloze) return;
-
-        // AnKing per-note opt-out: marker present but empty → respect it
+        // One-by-one follows the note itself (no extension setting): AnKing
+        // note types emit a #one-by-one marker whose content is the field
+        // value — non-empty means the note wants one-by-one; empty or absent
+        // means normal reveal, exactly like Anki.
         const marker = answerEl.querySelector('#one-by-one');
-        if (marker && marker.textContent.trim() === '') return;
+        if (!marker || marker.textContent.trim() === '') return;
 
         if (!answerEl.querySelector('.cloze')) return;
 
@@ -676,10 +737,13 @@
                 position: relative;
                 opacity: 0;
                 transition: opacity 0.2s ease-in;
-                width: ${lockdown ? '90vw' : (state.width + 'px')};
-                height: ${lockdown ? '90vh' : (state.height + 'px')};
-                max-width: ${lockdown ? '900px' : 'calc(100vw - 20px)'};
-                max-height: ${lockdown ? '90vh' : 'calc(100vh - 20px)'};
+                /* Focus/lockdown owns the screen for the session, so it gets the
+                   room (matches overlay.css's body.lockdown #shell). Passive
+                   stays at the user's dragged/resized size — cardState. */
+                width: ${lockdown ? '94vw' : (state.width + 'px')};
+                height: ${lockdown ? '92vh' : (state.height + 'px')};
+                max-width: ${lockdown ? '1040px' : 'calc(100vw - 20px)'};
+                max-height: ${lockdown ? '92vh' : 'calc(100vh - 20px)'};
                 min-width: min(300px, 100vw);
                 min-height: min(200px, 100vh);
                 background-color: ${theme.bg};
@@ -759,7 +823,24 @@
                 color: ${theme.text};
                 padding: 20px;
                 overflow-y: auto;
+                /* Reaching the end of a long card must not hand the scroll to
+                   the page underneath — especially in Focus, where the page is
+                   meant to be untouchable. */
+                overscroll-behavior: contain;
                 flex-grow: 1;
+                /* Deck CSS is the note author's, and AnKing/AnkiHub note types
+                   pin their tag display with position:fixed. Fixed elements
+                   resolve against the VIEWPORT, so that markup escaped the card
+                   and smeared across the bottom of the screen (multiple copies
+                   overlapping each other) — under the Focus overlay, no less.
+                   contain:paint makes this element the containing block for
+                   absolutely AND fixed positioned descendants, so deck layout
+                   stays inside the card where it belongs. position:relative
+                   does the same for the absolute-positioned case.
+                   The v2 renderer never had this bug: its card lives in an
+                   iframe, whose viewport already bounds fixed positioning. */
+                position: relative;
+                contain: paint;
             }
             ${forceTextColor ? `
             /* Dark theme + a note type WITHOUT night_mode support: its day
@@ -779,16 +860,132 @@
             }
             .anki-card-content img { max-width: 100%; height: auto; display: block; margin: 10px auto; }
 
+            /* AnKing/AnkiHub note types render their OWN tag footer
+               (#tags-container + the clickable-tags variants), pinned with
+               position:fixed. contain:paint (above) already stops it escaping
+               the card, but inside the card it still smears the full tag
+               paths over the answer as an overlapping pile. Kill it at the
+               source — tags belong to the extension's own strip
+               (Settings → "Show tags under the card"). */
+            .anki-card-content #tags-container,
+            .anki-card-content .tags-container,
+            .anki-card-content #clickable-tags,
+            .anki-card-content .clickable-tags {
+                display: none !important;
+            }
+
+            /* Anki-style bottom bar: Edit left, answer controls centered,
+               More right (replaces the old floating ✏️ corner button). */
             .anki-card-controls {
-                padding: 15px;
+                padding: 12px 14px;
                 background-color: ${theme.controlsBg};
                 border-top: 1px solid ${theme.controlsBorder};
                 display: flex;
-                justify-content: center;
-                gap: 12px;
+                justify-content: space-between;
+                align-items: flex-end;
+                gap: 10px;
                 flex-shrink: 0;
             }
-            #anki-answer-buttons { display: none; gap: 8px; }
+            /* align-items:center is load-bearing: without it this column's
+               default 'stretch' blows Show Answer out to the full bar width
+               and left-packs the ease row inside a full-width flex line. */
+            .anki-controls-center {
+                flex: 1; min-width: 0;
+                display: flex; flex-direction: column; align-items: center; gap: 8px;
+            }
+            #anki-show-answer-btn { padding: 8px 18px; }
+            /* Four ease buttons exceed the 300px min card width — wrap rather
+               than overflow, staying centered on each line. */
+            #anki-answer-buttons {
+                display: none;
+                max-width: 100%;
+                flex-wrap: wrap;
+                justify-content: center;
+                gap: 8px;
+            }
+            .anki-card-controls .anki-chip {
+                padding: 7px 12px;
+                font-size: 12px;
+                font-weight: 500;
+                border-radius: 6px;
+                border: 1px solid ${theme.btnBorder};
+                background: ${theme.btnBg};
+                color: ${theme.btnText};
+                cursor: pointer;
+                white-space: nowrap;
+            }
+            .anki-more-wrap { position: relative; }
+            /* The menu is ~500px of items inside a card that defaults to 300px
+               and is overflow:hidden — so it must scroll on its own. Without
+               overflow-y it isn't a scroll container at all and the wheel
+               chains straight to the host page; overscroll-behavior stops that
+               chaining again once the menu hits its end. max-height is set per
+               open in openMoreMenu(), which measures the real card. */
+            .anki-more-menu {
+                position: absolute; right: 0; bottom: calc(100% + 8px);
+                min-width: 210px; padding: 6px;
+                background: ${theme.bg};
+                border: 1px solid ${theme.controlsBorder};
+                border-radius: 10px;
+                box-shadow: 0 10px 32px rgba(0,0,0,0.32);
+                z-index: 60;
+                text-align: left;
+                overflow-y: auto;
+                overscroll-behavior: contain;
+                scrollbar-width: thin;
+            }
+            .anki-more-menu button.anki-menu-item {
+                all: unset; box-sizing: border-box; width: 100%; cursor: pointer;
+                padding: 8px 10px; border-radius: 6px; font-size: 13px;
+                color: ${theme.text};
+                display: flex; justify-content: space-between; align-items: center; gap: 18px;
+            }
+            .anki-more-menu button.anki-menu-item:hover { background: rgba(128,128,128,0.16); }
+            .anki-more-menu .anki-menu-danger { color: #d44c47; }
+            .anki-menu-kbd { font-size: 11px; opacity: 0.55; }
+            .anki-menu-head {
+                font-size: 10px; text-transform: uppercase; letter-spacing: 0.6px;
+                opacity: 0.5; padding: 6px 10px 2px; color: ${theme.text};
+            }
+            .anki-menu-sep { height: 1px; background: ${theme.controlsBorder}; margin: 5px 2px; }
+            .anki-flag-row { display: flex; gap: 5px; padding: 4px 10px 6px; }
+            /* Out-specifies '.anki-card-controls button' (the menu lives
+               inside the controls bar), else the swatches take its padding. */
+            .anki-card-controls .anki-flag-dot {
+                flex: 0 0 auto;
+                width: 17px; height: 17px; min-width: 17px;
+                border-radius: 50%; padding: 0; margin: 0;
+                border: 1px solid ${theme.btnBorder}; cursor: pointer; background: transparent;
+                font-size: 9px; line-height: 15px; text-align: center;
+                color: ${theme.text}; opacity: 0.9;
+                display: block;
+            }
+            /* Transient result line for More-menu actions. */
+            .anki-toast {
+                position: absolute; left: 50%; transform: translateX(-50%);
+                bottom: 84px; z-index: 70;
+                background: ${darkMode ? '#f0f0f0' : '#2e2e2e'};
+                color: ${darkMode ? '#1c1c1c' : '#fff'};
+                padding: 7px 14px; border-radius: 8px; font-size: 12.5px;
+                box-shadow: 0 8px 26px rgba(0,0,0,0.3); max-width: 86%;
+            }
+            .anki-toast.bad { background: #d44c47; color: #fff; }
+            /* Card Info panel — same slot as the field editor. */
+            #anki-card-info {
+                position: absolute; inset: 0; z-index: 45;
+                background: ${theme.bg}; overflow-y: auto; padding: 18px 20px 22px;
+                overscroll-behavior: contain;
+                color: ${theme.text};
+            }
+            #anki-card-info h3 { margin: 0 0 10px; font-size: 15px; }
+            #anki-card-info table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+            #anki-card-info td { padding: 5px 0; border-bottom: 1px solid ${theme.controlsBorder}; }
+            #anki-card-info td:first-child { opacity: 0.6; width: 42%; }
+            #anki-card-info button {
+                margin-top: 14px; padding: 7px 14px; border-radius: 7px;
+                border: 1px solid ${theme.btnBorder};
+                background: ${theme.btnBg}; color: ${theme.btnText}; cursor: pointer;
+            }
             .anki-card-controls button {
                 padding: 10px 20px;
                 border: 1px solid ${theme.btnBorder};
@@ -889,6 +1086,21 @@
                 cursor: pointer;
                 transition: opacity 0.15s ease;
             }
+            /* The escape hatch belongs in the overlay, not only in the popup:
+               during Focus the page is covered, so "click the toolbar icon" is
+               a worse instruction than a visible button. Matches the v2 shell,
+               which has carried Emergency Unlock in its header all along. */
+            .lockdown-unlock-btn {
+                font-size: 11px; font-weight: 600;
+                padding: 4px 10px;
+                border: 1px solid #d0d0d0;
+                border-radius: 4px;
+                background: transparent; color: #9b9a97;
+                cursor: pointer;
+                transition: color 0.15s ease, border-color 0.15s ease;
+            }
+            .lockdown-unlock-btn:hover { color: #d44c47; border-color: #d44c47; }
+            .lockdown-unlock-btn[hidden] { display: none; }
             .lockdown-pause-btn:hover:not(:disabled) { background: #f1f1ef; }
             .lockdown-pause-btn:disabled {
                 opacity: 0.4; cursor: not-allowed;
@@ -931,6 +1143,7 @@
                 z-index: 40;
                 background: ${theme.bg};
                 overflow-y: auto;
+                overscroll-behavior: contain;
             }
             .afe-inner { padding: 20px 22px 26px; }
             .afe-title { font-weight: 600; font-size: 15px; color: ${theme.text}; margin-bottom: 4px; }
@@ -1042,7 +1255,6 @@
                 ` : ''}
 
                 <button id="anki-close-btn" class="close-card-btn" title="Close">×</button>
-                <button id="anki-edit-btn" class="edit-card-btn" title="Edit this card's fields — E (fix typos without leaving the session)">✏️</button>
                 ${isLockdownActive ? `
                     <div class="lockdown-progress-container">
                         <div id="lockdown-progress-fill" class="lockdown-progress-fill"></div>
@@ -1051,6 +1263,7 @@
                         <div class="lockdown-label">Focus Mode</div>
                         <div style="display:flex; gap:8px; align-items:center;">
                             <button id="anki-lockdown-pause-btn" class="lockdown-pause-btn" title="Give yourself a 15-second break (one-time use)">⏸ 15s</button>
+                            <button id="anki-lockdown-unlock-btn" class="lockdown-unlock-btn" title="Skip this session — the next one costs 2× cards">Emergency Unlock</button>
                             <div id="lockdown-status-text" class="lockdown-counter">-- / --</div>
                         </div>
                     </div>
@@ -1070,12 +1283,19 @@
                 ${showTags ? buildTagStripHTML(tags) : ''}
 
                 <div class="anki-card-controls">
+                    <button id="anki-edit-btn" class="anki-chip" title="Edit this card's fields (E)">Edit</button>
+                    <div class="anki-controls-center">
                     <button id="anki-show-answer-btn">Show Answer <span style="opacity:0.5; font-weight:400; font-size:12px; margin-left:5px;">(Space)</span></button>
                     <div id="anki-answer-buttons">
                         <button data-ease="1" style="border-bottom: 3px solid #FF5252">Again (1)</button>
                         <button data-ease="2" style="border-bottom: 3px solid #FFAB40">Hard (2)</button>
                         <button data-ease="3" style="border-bottom: 3px solid #4CAF50">Good (3)</button>
                         <button data-ease="4" style="border-bottom: 3px solid #2196F3">Easy (4)</button>
+                    </div>
+                    </div>
+                    <div class="anki-more-wrap">
+                        <button id="anki-more-btn" class="anki-chip" title="More actions">More ▾</button>
+                        <div id="anki-more-menu" class="anki-more-menu" style="display:none;"></div>
                     </div>
                 </div>
             </div>
@@ -1353,8 +1573,8 @@
         if (!shadowHost) createShadowDOM();
 
         // 1. Fetch display preferences
-        const { darkMode, noteTypeCardCss, showCardTags } =
-            await chrome.storage.local.get(['darkMode', 'noteTypeCardCss', 'showCardTags']);
+        const { darkMode, showCardTags } =
+            await chrome.storage.local.get(['darkMode', 'showCardTags']);
 
         // 2. Define Colors based on mode (Notion Colors)
         const theme = darkMode ? {
@@ -1386,12 +1606,14 @@
         //
         // The `.card` class activation — the note type's own fonts, centering
         // and BACKGROUNDS, like inside Anki — is opt-in via the
-        // "noteTypeCardCss" setting, since template backgrounds clash with the
-        // extension's card look.
+        // Card display setting, and it is no longer a separate checkbox: this
+        // renderer IS the "classic look" half of that toggle, so it never
+        // activates the note type's `.card` rules (fonts, centering,
+        // backgrounds). Turning the toggle on switches to the v2 renderer,
+        // which applies them in full (renderer/card.js). The note's CSS is
+        // still injected either way — only the `.card` activation differs.
         const nightCapable = /night_?mode/i.test(card.css || '');
-        const cardClasses = noteTypeCardCss === true
-            ? (darkMode ? (nightCapable ? 'card night_mode nightMode' : '') : 'card')
-            : '';
+        const cardClasses = '';
         const forceTextColor = darkMode && !nightCapable;
         const internalCSS = buildInternalCSS(theme, isLockdownActive, cardState, darkMode, card.css, forceTextColor);
 
@@ -1498,6 +1720,7 @@
 
         answerButtonsContainer.querySelectorAll('button').forEach(button => {
             button.addEventListener('click', (e) => {
+                if (!ensureAlive()) return;
                 // currentTarget, not target: clicks land on the inner
                 // interval/label spans, which carry no data-ease.
                 const ease = parseInt(e.currentTarget.dataset.ease, 10);
@@ -1506,7 +1729,10 @@
                 // Clean up keyboard listeners before answering
                 removeCardKeyListeners();
 
-                chrome.runtime.sendMessage({ type: 'ANSWER_CARD', ease: ease });
+                // cardId lets the background drop this if it arrives stale
+                // (double-click racing the advance) instead of rating the
+                // next card blind.
+                chrome.runtime.sendMessage({ type: 'ANSWER_CARD', ease: ease, cardId: card.cardId });
             });
         });
 
@@ -1526,6 +1752,7 @@
             }
         }
         attachMediaListeners(); // This function now uses the definitive playback method.
+        positionCornerButtons();
         updateQueueStatus(queueSize);
         renderMathInCard();
         if (!darkMode) fixWhiteOnWhiteText(theme.text);
@@ -1535,7 +1762,7 @@
         const editBtn = shadowRoot.getElementById('anki-edit-btn');
         if (editBtn) {
             if (!card.noteId || !card.fields || Object.keys(card.fields).length === 0) {
-                editBtn.style.display = 'none';
+                editBtn.style.visibility = 'hidden'; // keep the bar's spacing
             } else {
                 editBtn.addEventListener('click', (e) => {
                     e.preventDefault();
@@ -1544,6 +1771,7 @@
                 });
             }
         }
+        buildMoreMenu(card);
 
         // Auto-play the question side's audio (background dedupes re-renders).
         autoplayCardAudio(card, 'q');
@@ -1711,8 +1939,34 @@
         }).catch(() => {});
     }
 
+    // Emergency Unlock, mirroring the v2 shell: hidden while skip-debt is
+    // outstanding (you can't skip twice in a row), confirms before firing, and
+    // the background owns what "unlock" actually does.
+    function wireLockdownUnlockButton() {
+        if (!shadowRoot || !isLockdownActive) return;
+        const btn = shadowRoot.getElementById('anki-lockdown-unlock-btn');
+        if (!btn) return;
+
+        chrome.storage.local.get(['lockdownDebt']).then(({ lockdownDebt }) => {
+            btn.hidden = !!lockdownDebt;
+        }).catch(() => {});
+
+        btn.onclick = (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const ok = confirm(
+                'Emergency Unlock?\n\nFocus drops now and comes back after one break. '
+                + 'Your next session has 2× the cards, and you cannot skip again '
+                + 'until you finish it.');
+            if (!ok) return;
+            btn.disabled = true;
+            chrome.runtime.sendMessage({ type: 'EMERGENCY_UNLOCK' }).catch(() => {});
+        };
+    }
+
     function wireLockdownPauseButton() {
         if (!shadowRoot || !isLockdownActive) return;
+        wireLockdownUnlockButton();
         const btn = shadowRoot.getElementById('anki-lockdown-pause-btn');
         if (!btn) return;
 
@@ -2047,10 +2301,42 @@
     /**
      * Enters lockdown mode - creates fullscreen blocking overlay with "Focus Mode" aesthetics
      */
+    // ---- Host page scroll lock (Focus only) -----------------------------
+    // The overlay is a fixed blocking layer, but the page underneath still
+    // scrolls: any wheel that isn't over one of our scroll containers (or that
+    // is over one already at its end) moves the blurred page behind us. That's
+    // both a Focus-integrity leak and why the More menu "scrolled the page".
+    // overscroll-behavior can't cover this — it only applies to elements that
+    // are themselves scrollable.
+    //
+    // This writes to the HOST page, so every exit path must put it back —
+    // including orphanTeardown(), or an extension reload during Focus would
+    // leave the page permanently unscrollable (the exact zombie state the
+    // fail-open watchdog exists to prevent).
+    let savedRootOverflow = null;
+
+    function lockPageScroll() {
+        if (savedRootOverflow !== null) return; // already locked
+        try {
+            savedRootOverflow = document.documentElement.style.overflow || '';
+            document.documentElement.style.setProperty('overflow', 'hidden', 'important');
+        } catch (_) { savedRootOverflow = null; }
+    }
+
+    function unlockPageScroll() {
+        if (savedRootOverflow === null) return;
+        try {
+            document.documentElement.style.removeProperty('overflow');
+            if (savedRootOverflow) document.documentElement.style.overflow = savedRootOverflow;
+        } catch (_) {}
+        savedRootOverflow = null;
+    }
+
     function enterLockdownMode() {
         console.log("CONTENT: Entering LOCKDOWN mode");
         isLockdownActive = true;
-        
+        lockPageScroll();
+
         if (!shadowHost) createShadowDOM();
         
         // Make shadow host fullscreen and blocking with BLUR
@@ -2091,7 +2377,9 @@
                 if (!isLockdownActive) return;
                 if (document.visibilityState !== 'visible') return;
                 const hasCard = shadowRoot && shadowRoot.getElementById('anki-review-container');
-                if (!hasCard) chrome.runtime.sendMessage({ type: 'REQUEST_CARD_HERE' });
+                if (!hasCard) {
+                    try { chrome.runtime.sendMessage({ type: 'REQUEST_CARD_HERE' }); } catch (_) {}
+                }
             };
             // Two passes: the first covers a quick mismatch, the second a slow
             // AnkiConnect fetch that hasn't produced a card yet.
@@ -2107,7 +2395,8 @@
     function exitLockdownMode() {
         console.log("CONTENT: Exiting LOCKDOWN mode");
         isLockdownActive = false;
-        
+        unlockPageScroll();
+
         if (shadowHost) {
             shadowHost.style.cssText = '';
             shadowHost.style.display = 'none';
@@ -2125,6 +2414,7 @@
      * Blocks escape keys during lockdown
      */
     function blockEscapeKeys(e) {
+        if (!ensureAlive()) return; // orphaned: stop blocking F5 — let them out
         if (isLockdownActive) {
             // Block Escape, F5, Ctrl+R, Ctrl+W
             if (e.key === 'Escape' || 
@@ -2141,6 +2431,7 @@
      * Handles keyboard shortcuts for answering cards (1-4 keys)
      */
     function handleAnswerShortcuts(e) {
+        if (!ensureAlive()) return;
         if (!shadowRoot) return;
         if (isEditableTarget(eventTarget(e)) || isFieldEditorOpen()) return;
 
@@ -2168,7 +2459,7 @@
             // Clean up listeners before answering
             removeCardKeyListeners();
 
-            chrome.runtime.sendMessage({ type: 'ANSWER_CARD', ease: ease });
+            chrome.runtime.sendMessage({ type: 'ANSWER_CARD', ease: ease, cardId: currentCard?.cardId });
         }
     }
 
@@ -2179,6 +2470,7 @@
  *           reaching for the number keys.
  */
 function handleSpacebarShortcut(e) {
+    if (!ensureAlive()) return;
     if (!shadowRoot) return;
     if (isEditableTarget(eventTarget(e)) || isFieldEditorOpen()) return;
     // Enter is an alias for Space (matters for type-in cards, where the flow
@@ -2206,9 +2498,220 @@ function handleSpacebarShortcut(e) {
         e.stopImmediatePropagation();
         console.log('CONTENT: Space/Enter pressed on answer side, rating Good (3)');
         removeCardKeyListeners();
-        chrome.runtime.sendMessage({ type: 'ANSWER_CARD', ease: 3 });
+        chrome.runtime.sendMessage({ type: 'ANSWER_CARD', ease: 3, cardId: currentCard?.cardId });
     }
 }
+
+    // ---- "More" menu (legacy renderer) ----------------------------------
+    // Model lives in shared/card-menu.js (loaded as a content script before
+    // this file); every action is performed by the worker over CARD_ACTION.
+    let moreToastTimer = null;
+
+    function moreToast(text, ok = true) {
+        if (!shadowRoot || !text) return;
+        const container = shadowRoot.getElementById('anki-review-container');
+        if (!container) return;
+        shadowRoot.getElementById('anki-toast')?.remove();
+        const el = document.createElement('div');
+        el.id = 'anki-toast';
+        el.className = 'anki-toast' + (ok ? '' : ' bad');
+        el.textContent = text;
+        container.appendChild(el);
+        clearTimeout(moreToastTimer);
+        moreToastTimer = setTimeout(() => el.remove(), 2600);
+    }
+
+    function closeMoreMenu() {
+        const m = shadowRoot?.getElementById('anki-more-menu');
+        if (m) m.style.display = 'none';
+    }
+
+    function closeCardInfoPanel() {
+        shadowRoot?.getElementById('anki-card-info')?.remove();
+    }
+
+    function showCardInfoPanel(info) {
+        if (!shadowRoot) return;
+        closeCardInfoPanel();
+        const container = shadowRoot.getElementById('anki-review-container');
+        if (!container) return;
+        const rows = globalThis.CardMenu.cardInfoRows(info);
+        const panel = document.createElement('div');
+        panel.id = 'anki-card-info';
+        const h = document.createElement('h3');
+        h.textContent = 'Card Info';
+        const table = document.createElement('table');
+        rows.forEach(([k, v]) => {
+            const tr = document.createElement('tr');
+            const td1 = document.createElement('td');
+            const td2 = document.createElement('td');
+            // textContent: nothing from the collection is parsed as HTML.
+            td1.textContent = k;
+            td2.textContent = v;
+            tr.append(td1, td2);
+            table.appendChild(tr);
+        });
+        const close = document.createElement('button');
+        close.textContent = 'Close';
+        close.addEventListener('click', closeCardInfoPanel);
+        panel.append(h, table, close);
+        container.appendChild(panel);
+    }
+
+    async function runCardAction(id, card, value) {
+        closeMoreMenu();
+        const CM = globalThis.CardMenu;
+        const target = card || currentCard;
+        if (!CM || !target) return;
+        if (CM.CONFIRM[id] && !confirm(CM.CONFIRM[id])) return;
+        let v = value;
+        if (CM.PROMPT[id]) {
+            v = prompt(CM.PROMPT[id].text, CM.PROMPT[id].def);
+            if (v === null) return;
+        }
+        if (!ensureAlive()) return;
+        let resp = null;
+        try {
+            resp = await chrome.runtime.sendMessage({
+                type: 'CARD_ACTION',
+                action: id,
+                cardId: target.cardId,
+                noteId: target.noteId,
+                value: v,
+                filenames: currentSideAudioFiles(),
+            });
+        } catch (_) {
+            moreToast('Extension is reloading — try again.', false);
+            return;
+        }
+        if (!resp) return;
+        if (id === 'cardInfo' && resp.ok) showCardInfoPanel(resp.data);
+        else if (resp.message) moreToast(resp.message, resp.ok);
+    }
+
+    // Files for the side currently visible (mirrors replayCardAudio).
+    function currentSideAudioFiles() {
+        if (!shadowRoot) return [];
+        const answerEl = shadowRoot.getElementById('anki-answer');
+        const onAnswer = answerEl && answerEl.style.display !== 'none';
+        return audioFilenamesIn(onAnswer ? answerEl : shadowRoot.getElementById('anki-question'));
+    }
+
+    function buildMoreMenu(card) {
+        if (!shadowRoot) return;
+        const CM = globalThis.CardMenu;
+        const menu = shadowRoot.getElementById('anki-more-menu');
+        const btn = shadowRoot.getElementById('anki-more-btn');
+        if (!CM || !menu || !btn) return;
+        menu.innerHTML = '';
+
+        const addHead = (text) => {
+            const d = document.createElement('div');
+            d.className = 'anki-menu-head';
+            d.textContent = text;
+            menu.appendChild(d);
+        };
+        [['card', 'Card'], ['note', 'Note'], ['audio', 'Audio']].forEach(([section, title], i) => {
+            if (i > 0) {
+                const sep = document.createElement('div');
+                sep.className = 'anki-menu-sep';
+                menu.appendChild(sep);
+            }
+            addHead(title);
+            CM.ITEMS.filter(it => it.section === section).forEach(item => {
+                if (item.kind === 'flags') {
+                    addHead(item.label);
+                    const row = document.createElement('div');
+                    row.className = 'anki-flag-row';
+                    CM.FLAGS.forEach(f => {
+                        const dot = document.createElement('button');
+                        dot.className = 'anki-flag-dot';
+                        dot.style.background = f.color;
+                        dot.title = f.n === 0 ? 'Clear flag' : `Flag: ${f.name}`;
+                        if (f.n === 0) dot.textContent = '✕';
+                        dot.addEventListener('click', (e) => {
+                            e.stopPropagation();
+                            runCardAction('flag', card, f.n);
+                        });
+                        row.appendChild(dot);
+                    });
+                    menu.appendChild(row);
+                    return;
+                }
+                const b = document.createElement('button');
+                b.className = 'anki-menu-item' + (item.danger ? ' anki-menu-danger' : '');
+                if (item.audio) b.dataset.audio = '1';
+                b.appendChild(document.createTextNode(item.label));
+                if (item.kbd) {
+                    const k = document.createElement('span');
+                    k.className = 'anki-menu-kbd';
+                    k.textContent = item.kbd;
+                    b.appendChild(k);
+                }
+                b.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    runCardAction(item.id, card);
+                });
+                menu.appendChild(b);
+            });
+        });
+
+        // Bound the menu to the space actually above the More button inside
+        // the card. The card is resizable and drag-positioned, and Focus mode
+        // (90vh) is far taller than a passive card (300px default), so this is
+        // measured per open rather than baked into the stylesheet.
+        const sizeMenuToCard = () => {
+            const container = shadowRoot?.getElementById('anki-review-container');
+            if (!container) return;
+            const room = btn.getBoundingClientRect().top
+                - container.getBoundingClientRect().top - 16;
+            menu.style.maxHeight = `${Math.max(120, Math.round(room))}px`;
+        };
+
+        btn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const open = menu.style.display !== 'none';
+            // Audio rows only matter when this side actually has audio.
+            const hasAudio = currentSideAudioFiles().length > 0;
+            menu.querySelectorAll('[data-audio="1"]').forEach(el => {
+                el.style.display = hasAudio ? '' : 'none';
+            });
+            if (!open) sizeMenuToCard();
+            menu.style.display = open ? 'none' : 'block';
+            if (!open) menu.scrollTop = 0;
+        });
+        menu.addEventListener('click', (e) => e.stopPropagation());
+        shadowRoot.addEventListener('click', closeMoreMenu);
+    }
+
+    // Corner buttons (↺ Hide All, IO reveals) float above the
+    // controls bar, whose height changes (Show Answer vs the four ease
+    // buttons, plus the optional tag strip). The old fixed 78px offset
+    // overlapped one or the other — measure the real clearance instead and
+    // keep tracking it with a ResizeObserver.
+    let cornerBtnObserver = null;
+    function positionCornerButtons() {
+        if (!shadowRoot) return;
+        const controls = shadowRoot.querySelector('.anki-card-controls');
+        if (!controls) return;
+        const apply = () => {
+            if (!shadowRoot) return;
+            const tagStrip = shadowRoot.querySelector('.anki-tag-strip');
+            const clearance = controls.offsetHeight + (tagStrip ? tagStrip.offsetHeight : 0) + 10;
+            [['#anki-hide-all-btn', 0],
+             ['#anki-io-reveal-all', 0], ['#anki-io-reveal-answer', 40]].forEach(([sel, extra]) => {
+                const el = shadowRoot.querySelector(sel);
+                if (el) el.style.bottom = `${clearance + extra}px`;
+            });
+        };
+        apply();
+        if (cornerBtnObserver) cornerBtnObserver.disconnect();
+        cornerBtnObserver = new ResizeObserver(apply);
+        cornerBtnObserver.observe(controls);
+        const tagStrip = shadowRoot.querySelector('.anki-tag-strip');
+        if (tagStrip) cornerBtnObserver.observe(tagStrip);
+    }
 
     /**
      * Updates lockdown progress display (Bar + Text)
@@ -2229,22 +2732,63 @@ function handleSpacebarShortcut(e) {
             text.textContent = `${completed} / ${total}`;
         }
     }
-    // ===================== RENDERER V2 (opt-in) =====================
+    // ===================== RENDERER V2 (user setting) =====================
     // The two-frame architecture from docs/ARCHITECTURE.md: this script only
     // MOUNTS the privileged overlay iframe and forwards data-free pokes; the
-    // overlay pulls card data itself over chrome.runtime. Enable with:
-    //   chrome.storage.local.set({ rendererV2: true })
-    // The legacy shadow-DOM path below remains the default until the v2
-    // feature port is complete (Phase 2 exit), then gets deleted.
+    // overlay pulls card data itself over chrome.runtime.
+    //
+    // Which renderer runs is a USER SETTING (popup → Settings → Card display),
+    // stored as `rendererV2`. Default is the classic path below — the user
+    // prefers its look, and it is the one with real mileage on it.
+    //
+    // ABSENT MEANS CLASSIC — every reader of this flag tests `=== true`. The
+    // other two live in popup.js (Settings control + About line) and
+    // shared/diagnostics.js (bug reports must name the renderer that ran).
+    //
+    // The tradeoff the setting exposes: classic renders card HTML with
+    // innerHTML, which cannot execute deck template <script>s at all, so
+    // JS-driven shared decks (AnKing one-by-one, Persistence, pixorize)
+    // silently half-render. v2 runs them in a sandboxed frame. Neither is
+    // strictly better yet, which is exactly why it is a setting.
     let useV2 = false;
     let v2Frame = null, v2Backdrop = null, v2Mode = null, v2PauseTimer = null, v2DoneTimer = null;
+    let v2FrameLoaded = false, v2PendingPokes = [];
     const V2_ORIGIN = new URL(chrome.runtime.getURL('')).origin;
 
     chrome.storage.local.get('rendererV2').then(({ rendererV2 }) => { useV2 = rendererV2 === true; }).catch(() => {});
+    // Mid-SESSION renderer switches must hand the live session over, not just
+    // flip a flag: the outgoing renderer's UI is torn down and the incoming
+    // one re-requests the current card (SHOW_CARD carries the lockdown flag,
+    // so the v2 shell mounts in the right mode). Without this, switching to
+    // v2 mid-Focus left the classic overlay frozen on the old card and
+    // mounted the next card as a PASSIVE corner card.
     chrome.storage.onChanged.addListener((changes, area) => {
-        if (area === 'local' && 'rendererV2' in changes) {
-            useV2 = changes.rendererV2.newValue === true;
-            if (!useV2) v2Unmount();
+        if (area !== 'local' || !('rendererV2' in changes)) return;
+        const next = changes.rendererV2.newValue === true;
+        if (next === useV2) return;
+        useV2 = next;
+        // REQUEST_CARD_HERE re-pins a Focus session's card to this tab;
+        // outside Focus it no-ops, so a visible passive card re-shows via
+        // SHOW_CARD_NOW instead. Nothing visible → nothing to hand over.
+        const rerequest = (wasLockdown) => {
+            try {
+                chrome.runtime.sendMessage({
+                    type: wasLockdown ? 'REQUEST_CARD_HERE' : 'SHOW_CARD_NOW',
+                });
+            } catch (_) {}
+        };
+        if (useV2) {
+            const wasLockdown = isLockdownActive;
+            const hadSomething = wasLockdown ||
+                (shadowHost && shadowHost.style.display !== 'none');
+            if (wasLockdown) exitLockdownMode(); else hideCard();
+            if (hadSomething) rerequest(wasLockdown);
+        } else {
+            const wasLockdown = v2Mode === 'lockdown';
+            const hadSomething = v2Frame !== null;
+            v2Unmount();
+            if (wasLockdown) enterLockdownMode();
+            if (hadSomething) rerequest(wasLockdown);
         }
     });
 
@@ -2256,8 +2800,13 @@ function handleSpacebarShortcut(e) {
         if (mode === 'lockdown') {
             set('inset', '0'); set('width', '100vw'); set('height', '100vh');
         } else {
+            // Passive corner card. Deliberately landscape-ish and modest: this
+            // floats over the page the user is actually reading, so it has to
+            // stay out of the way. (It used to be 420x540 — a portrait slab
+            // that ate most of a laptop screen.) Roughly matches the classic
+            // renderer's 400x300 default, plus room for the bottom bar.
             set('inset', 'auto 18px 18px auto');
-            set('width', 'min(420px, 92vw)'); set('height', 'min(540px, 80vh)');
+            set('width', 'min(400px, 92vw)'); set('height', 'min(400px, 62vh)');
         }
     }
 
@@ -2271,16 +2820,35 @@ function handleSpacebarShortcut(e) {
             b.setProperty('position', 'fixed', 'important');
             b.setProperty('inset', '0', 'important');
             b.setProperty('z-index', '2147483646', 'important');
-            b.setProperty('background', 'rgba(0,0,0,0.55)', 'important');
-            b.setProperty('backdrop-filter', 'blur(6px)', 'important');
+            // Same dimming as the classic lockdown backdrop
+            // (applyShadowHostPosition) so the two renderers stage the
+            // session identically.
+            b.setProperty('background', 'rgba(0,0,0,0.85)', 'important');
+            b.setProperty('backdrop-filter', 'blur(10px)', 'important');
             document.documentElement.appendChild(v2Backdrop);
         }
+        // Same rule as the classic path: session media must not keep playing
+        // (or get spacebar-toggled) behind a Focus overlay, however the
+        // mount was reached (ENABLE_LOCKDOWN, SHOW_CARD, renderer switch).
+        if (mode === 'lockdown') pauseBackgroundMedia();
         v2Frame = document.createElement('iframe');
         v2Frame.src = chrome.runtime.getURL('overlay/overlay.html') + '#' + mode;
+        v2FrameLoaded = false;
+        v2PendingPokes = [];
         v2ApplyFrameStyles(mode);
         document.documentElement.appendChild(v2Frame);
-        // Land keyboard focus inside the shell so its shortcuts work.
-        v2Frame.addEventListener('load', () => { try { v2Frame.focus(); } catch (_) {} });
+        v2Frame.addEventListener('load', () => {
+            // Pokes sent while the document was still loading would have gone
+            // to the wrong origin and been DROPPED (observed as the permanent
+            // "Fetching card…": the SHOW_CARD poke fired into a half-loaded
+            // frame). They were buffered instead — flush them now.
+            v2FrameLoaded = true;
+            const q = v2PendingPokes;
+            v2PendingPokes = [];
+            q.forEach(v2Poke);
+            // Land keyboard focus inside the shell so its shortcuts work.
+            try { v2Frame.focus(); } catch (_) {}
+        });
     }
 
     function v2Unmount() {
@@ -2288,10 +2856,14 @@ function handleSpacebarShortcut(e) {
         if (v2Frame) { v2Frame.remove(); v2Frame = null; }
         if (v2Backdrop) { v2Backdrop.remove(); v2Backdrop = null; }
         v2Mode = null;
+        v2FrameLoaded = false;
+        v2PendingPokes = [];
     }
 
     function v2Poke(evt) {
-        if (v2Frame?.contentWindow) {
+        if (!v2Frame) return;
+        if (!v2FrameLoaded) { v2PendingPokes.push(evt); return; }
+        if (v2Frame.contentWindow) {
             v2Frame.contentWindow.postMessage({ __ankiV2: true, ...evt }, V2_ORIGIN);
         }
     }
@@ -2320,7 +2892,12 @@ function handleSpacebarShortcut(e) {
     function v2HandleMessage(request) {
         switch (request.type) {
             case 'SHOW_CARD':
-                v2Mount(v2Mode === 'lockdown' ? 'lockdown' : 'passive');
+                // The background says whether this card belongs to a Focus
+                // session — trust it. Guessing from v2Mode mounted PASSIVE
+                // when v2 took over mid-Focus (renderer switch, late inject).
+                v2Mount(request.lockdown === true ? 'lockdown'
+                    : request.lockdown === false ? 'passive'
+                    : (v2Mode || 'passive'));
                 v2Poke({ event: 'refresh' });
                 break;
             case 'HIDE_CARD':
@@ -2363,13 +2940,15 @@ function handleSpacebarShortcut(e) {
     // document), so there is no double-handling.
     document.addEventListener('keydown', (e) => {
         if (!useV2 || !v2Frame) return;
+        if (!ensureAlive()) return;
         if (isEditableTarget(eventTarget(e))) return;
         const lower = (e.key || '').toLowerCase();
         const forward =
             ((e.ctrlKey || e.metaKey) && lower === 'z' && !e.shiftKey && !e.altKey) ||
             (!e.ctrlKey && !e.metaKey && !e.altKey &&
                 (e.key === ' ' || e.key === 'Enter' || ['1', '2', '3', '4'].includes(e.key) ||
-                 ['r', 'e', 'n'].includes(lower) || e.key === ','));
+                 ['r', 'e', 'n', 'i'].includes(lower) || e.key === ',' ||
+                 !!globalThis.CardMenu?.actionForKey(e)));
         if (!forward) return;
         e.preventDefault();
         e.stopPropagation();
@@ -2435,22 +3014,29 @@ function handleSpacebarShortcut(e) {
         } catch (_) {}
     }, true);
 
-    // --- ANKI-PARITY SHORTCUTS: R = replay audio, E = edit fields ---
+    // --- ANKI-PARITY SHORTCUTS ---
+    // E = edit fields; the rest (@ ! * I R 5 6 7) come from the shared More
+    // menu model, so the menu and the keyboard can never drift apart.
     document.addEventListener('keydown', (e) => {
-        if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
-        const k = e.key?.toLowerCase();
-        if (k !== 'r' && k !== 'e') return;
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
         if (isEditableTarget(eventTarget(e)) || isFieldEditorOpen()) return;
         if (!shadowHost || shadowHost.style.display === 'none' || !shadowRoot) return;
+        if (!ensureAlive()) return;
         // Require a real card (the "finished" toast reuses the container id).
         if (!shadowRoot.getElementById('anki-question')) return;
+
+        const lower = (e.key || '').toLowerCase();
+        if (!e.shiftKey && lower === 'e') {
+            e.preventDefault();
+            e.stopPropagation();
+            if (currentCard?.noteId) openFieldEditor(currentCard);
+            return;
+        }
+        const action = globalThis.CardMenu?.actionForKey(e);
+        if (!action) return;
         e.preventDefault();
         e.stopPropagation();
-        if (k === 'r') {
-            replayCardAudio();
-        } else if (currentCard?.noteId) {
-            openFieldEditor(currentCard);
-        }
+        runCardAction(action, currentCard);
     }, true);
 
     // "Card follows you" (Focus mode): whenever this tab becomes the one the

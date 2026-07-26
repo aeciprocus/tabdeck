@@ -8,12 +8,14 @@
 import { lockdownAlarmName, reviewAlarmName, autoResumeAlarmName } from '../scheduler.js';
 import { startReviewTimer, stopReviewTimer } from '../session.js';
 import { getSession, updateSession } from '../session-state.js';
+import { isDisclosureAccepted } from '../disclosure.js';
+import { activeFocusSettings } from './focus-settings.js';
+import '../../shared/focus-profiles.js';
 
+// A cell now holds a Focus-profile id (or false); `true` from a pre-profiles
+// schedule still counts as blocking. Boolean contract kept for callers.
 export function currentSlotIsBlack(schedule, date = new Date()) {
-    if (!Array.isArray(schedule) || schedule.length !== 7) return false;
-    const slot = date.getHours() * 2 + (date.getMinutes() >= 30 ? 1 : 0);
-    const day = schedule[date.getDay()];
-    return !!(day && day[slot]);
+    return globalThis.FocusProfiles.slotProfileId(schedule, date) !== null;
 }
 
 // True iff a manual Stop should be refused right now. A filled schedule slot
@@ -37,9 +39,19 @@ export async function evaluateSchedule() {
         getSession(),
     ]);
 
-    const hasSchedule = Array.isArray(focusSchedule) &&
-        focusSchedule.some(d => Array.isArray(d) && d.some(Boolean));
+    const hasSchedule = globalThis.FocusProfiles.scheduleHasAnyBlock(focusSchedule);
     if (!hasSchedule || !selectedDeck) {
+        if (st.scheduleEngaged) {
+            await updateSession({ scheduleEngaged: false });
+            await stopReviewTimer();
+        }
+        return;
+    }
+
+    // Consent gate: a painted schedule stays saved but inert until the user
+    // accepts the Focus disclosure (the popup opens disclosure.html when a
+    // grid is painted pre-consent; this is the enforcement half).
+    if (!(await isDisclosureAccepted())) {
         if (st.scheduleEngaged) {
             await updateSession({ scheduleEngaged: false });
             await stopReviewTimer();
@@ -81,9 +93,7 @@ export async function evaluateSchedule() {
 //     down on time, exactly as it would normally.
 export async function emergencyUnlock() {
     const [st, { lockdownDebt }] = await Promise.all([
-        chrome.storage.local.get([
-            'focusSchedule', 'lockdownTimerMinutes', 'lockdownTimerSeconds',
-        ]),
+        chrome.storage.local.get(['focusSchedule']),
         getSession(),
     ]);
     if (lockdownDebt) return; // already owed — can't chain skips
@@ -101,12 +111,9 @@ export async function emergencyUnlock() {
     await stopReviewTimer();
     await chrome.alarms.clear(autoResumeAlarmName);
 
-    // One cycle of freedom = one break-timer. Floored at 60s; parsed so a legit
-    // 0-minute setting isn't clobbered to the 5-minute default.
-    const mm = parseInt(st.lockdownTimerMinutes, 10);
-    const ss = parseInt(st.lockdownTimerSeconds, 10);
-    const breakSec = (Number.isFinite(mm) ? mm : 5) * 60 + (Number.isFinite(ss) ? ss : 0);
-    const breakMin = Math.max(breakSec, 60) / 60;
+    // One cycle of freedom = one break-timer, taken from the profile running
+    // this block (or the manual Focus settings outside a schedule).
+    const breakMin = (await activeFocusSettings()).breakSeconds / 60;
 
     // When inside a filled block, mark the schedule "engaged" so its heartbeat
     // treats this as a normal between-cycles break and leaves our alarm alone

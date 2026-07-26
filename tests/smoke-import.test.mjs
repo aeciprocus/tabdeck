@@ -17,6 +17,9 @@ test('background/index.js imports and registers all listeners', async () => {
     assert.equal(chrome.tabs.onUpdated._listeners.length, 1, 'tabs.onUpdated');
     assert.equal(chrome.tabs.onActivated._listeners.length, 1, 'tabs.onActivated');
     assert.equal(chrome.contextMenus.onClicked._listeners.length, 1, 'contextMenus.onClicked');
+    assert.equal(chrome.storage.onChanged._listeners.length, 1, 'storage.onChanged (badge repaint)');
+    assert.equal(chrome.commands.onCommand._listeners.length, 1, 'commands.onCommand');
+    assert.equal(chrome.runtime.onConnect._listeners.length, 1, 'runtime.onConnect (shell port)');
 
     // The dual-context client must have attached its global.
     assert.ok(globalThis.AnkiClient, 'AnkiClient global attached');

@@ -2,7 +2,32 @@
 
 Status: proposed 2026-07-17; approved same day. Product decisions fixed by Christian.
 Progress: Phase 0 ✅ (tag v2.4) · Phase 1 ✅ (part 1: ES-module decomposition, load-tested;
-part 2: atomic sessionState doc + migrator — tag v2.5) · Phase 2 next.
+part 2: atomic sessionState doc + migrator — tag v2.5) · Phase 2 parts 1–2 ✅ (opt-in
+rendererV2 — exposed 2026-07-26 as a user setting, Settings → Card display; classic
+is the default, v2 is opt-in "Full deck support (beta)"; deck-matrix QA + the
+decision on whether the classic path is ever removed both still pending) · Phase 3 part 1 ✅
+2026-07-18 (disclosure gate before any lockdown engagement — disclosure.html +
+background/disclosure.js guards in all four entry paths; "Reset extension state" tool —
+background/maintenance.js + Settings button, preserves debt/settings/consent; toolbar
+badge — background/badge.js: cards-left / break-minutes / '!' on unreachable Anki) ·
+Phase 3 part 2 ✅ 2026-07-18 (Port-driven live shell: background/shell-port.js pushes
+data-light session/connection snapshots to connected overlay shells on every
+sessionState/ankiState transition; in-overlay connection-lost banner with per-state
+remedy copy; break countdown intentionally lives on the badge/popup — the overlay is
+torn down during breaks, so there is nothing to count down inside). Anki-parity pass ✅ 2026-07-19: shared "More" menu model (shared/card-menu.js) +
+worker-side actions (background/anki/card-actions.js: flag, suspend card/note, mark,
+reset, set due date, delete, card info, audio pause/seek) driving BOTH renderers, with
+Edit bottom-left / More bottom-right replacing the floating ✏️; deliberately omits
+what AnkiConnect can't do (no bury action exists — never faked via a raw queue write).
+Focus profiles ✅ 2026-07-19: schedule cells hold a profile id instead of a boolean
+(shared/focus-profiles.js + one-time migration of legacy grids); each profile carries
+its own quota + break length, resolved per session by background/modes/focus-settings.js;
+the 3-day lock now freezes profile edits too. Phase 4/5 prep ✅
+2026-07-18: IO screenshot
+handoff → storage.session with 8 MB cap + OffscreenCanvas shrink (unblocks the
+unlimitedStorage drop at cutover), unbound `show-card-now` command,
+minimum_chrome_version 112, docs/PRIVACY.md + docs/STORE_LISTING.md drafted
+(placeholders: support email, privacy URL, screenshots).
 
 ## Product decisions (fixed)
 
@@ -57,7 +82,11 @@ Supporting decisions:
   document, modes (passive/lockdown/blacklist/schedule) as strategies over it.
 - Anki adapter: anki-client.js (transport, keep) + mirror.js owning guiDeckReview → guiCurrentCard →
   guiAnswerCard choreography; fixed setTimeout sleeps replaced with bounded poll-until-changed
-  (pattern already proven in undoLastAnswer).
+  (pattern already proven in undoLastAnswer). Hard rule enforced by `getOrStartReview`: never call
+  guiDeckReview while the reviewer already has a card up. guiAnswerCard/guiUndo return before Anki's
+  collection op finishes, and guiDeckReview's moveToState('overview') runs Reviewer.cleanup(), which
+  nulls reviewer.card — the pending `after_answer` callback then crashes Anki with
+  `'NoneType' object has no attribute 'load'`. Read guiCurrentCard first and poll it forward instead.
 - Math and media move inside the sandbox. KaTeX leaves content_scripts (no more 275KB on every page
   load). Media travels as transferred ArrayBuffers; blob URLs minted inside the sandbox document.
 - Lockdown stays DOM-overlay-based (soft enforcement, disclosed as a self-commitment tool), shell UI

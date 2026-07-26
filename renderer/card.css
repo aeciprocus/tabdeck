@@ -22,6 +22,16 @@ body.nightMode {
 }
 img { max-width: 100%; height: auto; }
 
+/* Deliberate exception to "deck CSS wins": AnKing/AnkiHub note types pin
+   their own tag footer (#tags-container / clickable-tags) to the viewport
+   bottom, where it overlaps the card text in this small frame and duplicates
+   the shell's tag strip. !important so the injected deck CSS can't re-show
+   it. */
+#tags-container, .tags-container,
+#clickable-tags, .clickable-tags {
+  display: none !important;
+}
+
 /* Audio replay buttons substituted for [anki:play]/[sound:] markers. */
 .anki-audio-button {
   display: inline-flex;

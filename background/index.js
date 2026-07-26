@@ -1,6 +1,7 @@
 // background/index.js — service worker entry point. Wires chrome.* events to
 // the modules; contains no business logic of its own.
 import './anki/client.js'; // dual-context file; attaches AnkiClient to globalThis
+import '../shared/diagnostics.js'; // dual-context file; attaches Diagnostics to globalThis
 import { MSG } from '../shared/messages.js';
 import { urlMatchesAnyPattern, findBlacklistEntry } from '../shared/url-match.js';
 import { invokeAnkiConnectOk } from './anki/invoke.js';
@@ -15,13 +16,22 @@ import {
 import { engageLockdownSession } from './modes/lockdown.js';
 import { startBlacklistReview } from './modes/blacklist.js';
 import { isScheduleStopBlocked, evaluateSchedule, emergencyUnlock } from './modes/schedule.js';
-import { playAudioFiles, stopOffscreenAudio, autoplayCardAudio } from './audio.js';
+import { playAudioFiles, stopOffscreenAudio, autoplayCardAudio, controlOffscreenAudio } from './audio.js';
+import { performCardAction } from './anki/card-actions.js';
 import { sendMessage } from './tabs.js';
 import { setupContextMenus, handleIoMenuClick } from './io-menu.js';
 import { getSession, updateSession } from './session-state.js';
+import { resetExtensionState } from './maintenance.js';
+import { refreshBadge } from './badge.js';
+import { registerShellPorts, pushShellState } from './shell-port.js';
 
 // One 15-second overlay pause per Focus session (see content.js pause button).
 const LOCKDOWN_PAUSE_SECONDS = 15;
+
+// Capture worker-level failures into the rolling error log the "Copy
+// diagnostics" button reports. Registered here (not inside the module) so the
+// popup, which loads the same file, never logs its own noise into it.
+Diagnostics.installGlobalHandlers(globalThis);
 
 // --- Lifecycle ---
 chrome.runtime.onStartup.addListener(handleAutoStart);
@@ -63,7 +73,10 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
             armScheduleHeartbeat();
             await evaluateSchedule();
         }
-        else if (request.type === MSG.ANSWER_CARD) await answerCard(request.ease);
+        // Both shells send the cardId they were showing so a stale duplicate
+        // is dropped instead of rating the wrong card (absent = check skipped,
+        // for a not-yet-reloaded content script mid-update).
+        else if (request.type === MSG.ANSWER_CARD) await answerCard(request.ease, request.cardId ?? null);
         else if (request.type === MSG.SHOW_CARD_NOW) await fetchAndShowCard();
         else if (request.type === MSG.REQUEST_CARD_HERE) await moveCardToTab(sender.tab?.id);
         else if (request.type === MSG.PLAY_AUDIO_IN_BACKGROUND) {
@@ -101,6 +114,41 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         else if (request.type === MSG.UNDO_ANSWER) {
             await undoLastAnswer();
         }
+        else if (request.type === MSG.CARD_ACTION) {
+            // "More" menu. Audio transport is local to the offscreen doc; the
+            // rest are collection mutations that may retire the current card,
+            // in which case we re-run the mirror fetch so the shell shows
+            // whatever Anki moved on to.
+            if (request.action === 'replayAudio') {
+                await playAudioFiles(request.filenames || []);
+                sendResponse({ ok: true });
+            } else if (request.action === 'pauseAudio') {
+                const ok = await controlOffscreenAudio(MSG.PAUSE_AUDIO);
+                sendResponse({ ok, message: ok ? '' : 'No audio playing.' });
+            } else if (request.action === 'audioBack' || request.action === 'audioFwd') {
+                const ok = await controlOffscreenAudio(
+                    MSG.SEEK_AUDIO, request.action === 'audioFwd' ? 5 : -5);
+                sendResponse({ ok, message: ok ? '' : 'No audio playing.' });
+            } else {
+                const result = await performCardAction(request.action, request);
+                sendResponse(result);
+                // Retiring actions pass the old card id so the re-fetch waits
+                // for Anki's reviewer to actually move off it; sameCard actions
+                // (mark) re-render the very same card and must not.
+                if (result.advance) {
+                    await fetchAndShowCard(result.sameCard ? null : (request.cardId || null));
+                }
+            }
+        }
+        else if (request.type === MSG.PING) {
+            // Answered first-thing-cheap: the point is only "the router ran".
+            sendResponse({ pong: true, version: chrome.runtime.getManifest().version });
+        }
+        else if (request.type === MSG.RESET_SESSION_STATE) {
+            // Popup Settings → "Reset extension state…" (recovery tool).
+            await resetExtensionState();
+            sendResponse({ ok: true });
+        }
         else if (request.type === MSG.GET_CURRENT_CARD) {
             // Authoritative pull for the v2 overlay frame (extension origin).
             // The overlay never trusts page-context pokes for data — it always
@@ -131,7 +179,18 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
                 sendResponse({ granted: true, until });
             }
         }
-    })();
+    })().then(
+        // Always close the channel with SOME response: `return true` promises
+        // one, and senders that await fire-and-forget messages (ANSWER_CARD
+        // et al.) otherwise reject with "message channel closed" noise.
+        // Handlers that already responded are unaffected — a second
+        // sendResponse is a no-op.
+        () => { try { sendResponse({ ack: true }); } catch (_) {} },
+        (err) => {
+            console.error('ROUTER: handler failed:', err);
+            try { sendResponse({ ack: false }); } catch (_) {}
+        },
+    );
     // Keep the message port open for handlers that respond asynchronously
     // (UPDATE_NOTE_FIELDS).
     return true;
@@ -153,6 +212,9 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
     else if (alarm.name === scheduleAlarmName) {
         await evaluateSchedule();
     }
+    // Every tick repaints the badge — this is what keeps the break-countdown
+    // minutes fresh (the 1-min schedule heartbeat doubles as the badge clock).
+    refreshBadge();
 });
 
 // --- Navigation: whitelist re-evaluation + blacklist enforcement ---
@@ -235,3 +297,26 @@ chrome.tabs.onActivated.addListener(async (activeInfo) => {
 if (chrome.contextMenus) {
     chrome.contextMenus.onClicked.addListener(handleIoMenuClick);
 }
+
+// --- Keyboard commands (unbound by default; user assigns at
+// chrome://extensions/shortcuts) ---
+if (chrome.commands) {
+    chrome.commands.onCommand.addListener(async (command) => {
+        if (command === 'show-card-now') await fetchAndShowCard();
+    });
+}
+
+// --- Toolbar badge + live overlay shells ---
+// sessionState and ankiState are each written by exactly one module, so this
+// single storage listener catches every session/connection transition: it
+// repaints the badge and pushes the new snapshot to any connected overlay
+// shell. Badge also repaints once per worker wake so a restarted SW never
+// shows a stale badge.
+registerShellPorts();
+chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'local' && (changes.sessionState || changes.ankiState)) {
+        refreshBadge();
+        pushShellState();
+    }
+});
+refreshBadge();

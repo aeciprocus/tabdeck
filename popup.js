@@ -38,7 +38,6 @@ document.addEventListener('DOMContentLoaded', () => {
     // Checkboxes
     const alwaysOnCheckbox = document.getElementById('always-on-checkbox');
     const autoResumeCheckbox = document.getElementById('auto-resume-checkbox'); // NEW
-    const oneByOneCheckbox = document.getElementById('one-by-one-checkbox');
     const autoResumeDelay = document.getElementById('auto-resume-delay');       // NEW
     const whitelistInput = document.getElementById('whitelist-input');
     const blacklistInput = document.getElementById('blacklist-input');
@@ -283,6 +282,22 @@ document.addEventListener('DOMContentLoaded', () => {
             deckSelector.appendChild(opt);
         });
 
+        // Create tab has its own deck target (defaults to the review deck).
+        const createDeckSelector = document.getElementById('create-deck-selector');
+        if (createDeckSelector) {
+            createDeckSelector.innerHTML = '';
+            deckNames.forEach(name => {
+                const opt = document.createElement('option');
+                opt.value = opt.textContent = name;
+                createDeckSelector.appendChild(opt);
+            });
+            const { createDeck, selectedDeck } = await chrome.storage.local.get(['createDeck', 'selectedDeck']);
+            if (createDeck && deckNames.includes(createDeck)) createDeckSelector.value = createDeck;
+            else if (selectedDeck && deckNames.includes(selectedDeck)) createDeckSelector.value = selectedDeck;
+            createDeckSelector.onchange = () =>
+                chrome.storage.local.set({ createDeck: createDeckSelector.value });
+        }
+
         const stats = await invokeAnkiConnect('getDeckStats', { decks: deckNames });
         applyDeckStats(stats, deckNames);
     }
@@ -309,7 +324,6 @@ document.addEventListener('DOMContentLoaded', () => {
             'lockdownTotalCards', 'alwaysOnLockdown',
             'autoResumeLockdown', 'autoResumeDelay', // NEW
             'dailyStats',
-            'oneByOneCloze',
             'lockdownWhitelist', 'blacklistEntries'
         ]);
 
@@ -345,7 +359,6 @@ document.addEventListener('DOMContentLoaded', () => {
         
         // Load checkbox states
         if (data.alwaysOnLockdown !== undefined) alwaysOnCheckbox.checked = data.alwaysOnLockdown;
-        if (data.oneByOneCloze !== undefined) oneByOneCheckbox.checked = data.oneByOneCloze;
         if (data.autoResumeLockdown !== undefined) autoResumeCheckbox.checked = data.autoResumeLockdown; // NEW
         if (data.autoResumeDelay !== undefined) autoResumeDelay.value = data.autoResumeDelay; // NEW
         if (whitelistInput && Array.isArray(data.lockdownWhitelist)) {
@@ -423,6 +436,10 @@ document.addEventListener('DOMContentLoaded', () => {
     async function startTimer(mode) {
         const isLockdown = mode === 'lockdown';
         const selectedDeck = deckSelector.value;
+
+        // Focus needs the one-time disclosure first (opens disclosure.html and
+        // bails until it's been accepted). Passive mode is never gated.
+        if (isLockdown && !(await ensureFocusDisclosure())) return;
 
         // Validate the lockdown length BEFORE any side effects. Doing it later
         // (the old order) meant a too-short timer had already saved settings and
@@ -594,7 +611,11 @@ document.addEventListener('DOMContentLoaded', () => {
     // --- Event Listeners ---
 
     // Save checkbox states instantly
-    alwaysOnCheckbox.addEventListener('change', () => {
+    alwaysOnCheckbox.addEventListener('change', async () => {
+        if (alwaysOnCheckbox.checked && !(await ensureFocusDisclosure())) {
+            alwaysOnCheckbox.checked = false;
+            return;
+        }
         chrome.storage.local.set({ alwaysOnLockdown: alwaysOnCheckbox.checked });
     });
     
@@ -606,9 +627,8 @@ document.addEventListener('DOMContentLoaded', () => {
             chrome.runtime.sendMessage({ type: 'CANCEL_AUTO_RESUME' });
         }
     });
-    oneByOneCheckbox.addEventListener('change', () => {
-        chrome.storage.local.set({ oneByOneCloze: oneByOneCheckbox.checked });
-    });
+    // (One-by-one cloze is no longer a setting — it follows the note's own
+    // #one-by-one marker, like Anki does.)
 
     // Auto-play card audio (default ON, like Anki).
     const autoPlayAudioCheckbox = document.getElementById('autoplay-audio-checkbox');
@@ -621,16 +641,9 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    // Note-type card styling + tag strip (both default OFF).
-    const noteCssCheckbox = document.getElementById('note-css-checkbox');
-    if (noteCssCheckbox) {
-        chrome.storage.local.get('noteTypeCardCss', (d) => {
-            noteCssCheckbox.checked = d.noteTypeCardCss === true;
-        });
-        noteCssCheckbox.addEventListener('change', () => {
-            chrome.storage.local.set({ noteTypeCardCss: noteCssCheckbox.checked });
-        });
-    }
+    // Tag strip (defaults OFF). The old "use note type's card styling"
+    // checkbox is gone — that choice is now the Card display toggle above:
+    // classic keeps the extension's look, full deck support uses the deck's.
     const showTagsCheckbox = document.getElementById('show-tags-checkbox');
     if (showTagsCheckbox) {
         chrome.storage.local.get('showCardTags', (d) => {
@@ -638,6 +651,41 @@ document.addEventListener('DOMContentLoaded', () => {
         });
         showTagsCheckbox.addEventListener('change', () => {
             chrome.storage.local.set({ showCardTags: showTagsCheckbox.checked });
+        });
+    }
+
+    // Card display renderer (Settings → Card display). Classic is the default;
+    // the flag is read by content.js, which swaps renderer live on change — no
+    // page reload needed. See the RENDERER V2 block in content.js for the
+    // tradeoff this setting exposes.
+    const rendererToggle = document.getElementById('renderer-toggle');
+    const rendererHelp = document.getElementById('renderer-help');
+    if (rendererToggle) {
+        const HELP = {
+            off: 'Classic display — the original look. Deck templates that rely on '
+               + 'JavaScript (AnKing one-by-one, Persistence, pixorize buttons) will not run.',
+            on: 'Cards render in an isolated sandbox, so deck JavaScript works. '
+              + 'Newer and less tested — switch back any time if a card looks wrong.',
+        };
+        const paint = (on) => { if (rendererHelp) rendererHelp.textContent = on ? HELP.on : HELP.off; };
+        chrome.storage.local.get('rendererV2', (d) => {
+            rendererToggle.checked = d.rendererV2 === true;
+            paint(rendererToggle.checked);
+        });
+        rendererToggle.addEventListener('change', () => {
+            paint(rendererToggle.checked);
+            chrome.storage.local.set({ rendererV2: rendererToggle.checked });
+        });
+    }
+
+    // Completion chime (default ON; playChime in the background honors it).
+    const chimeCheckbox = document.getElementById('chime-checkbox');
+    if (chimeCheckbox) {
+        chrome.storage.local.get('completionChime', (d) => {
+            chimeCheckbox.checked = d.completionChime !== false;
+        });
+        chimeCheckbox.addEventListener('change', () => {
+            chrome.storage.local.set({ completionChime: chimeCheckbox.checked });
         });
     }
 
@@ -683,9 +731,176 @@ document.addEventListener('DOMContentLoaded', () => {
     const helpOpenSetupBtn = document.getElementById('help-open-setup-btn');
     if (helpOpenSetupBtn) helpOpenSetupBtn.addEventListener('click', openSetupPage);
 
+    // --- Focus disclosure gate (Phase 3) ---
+    // Focus / schedule / blacklist can't engage until disclosure.html was
+    // accepted once (the background enforces the same flag; this is the UX
+    // half). Opens the page at most once per popup so parallel saves don't
+    // spawn tab spam.
+    let disclosureTabOpened = false;
+    async function ensureFocusDisclosure() {
+        const { lockdownDisclosureAcceptedAt } =
+            await chrome.storage.local.get('lockdownDisclosureAcceptedAt');
+        if (lockdownDisclosureAcceptedAt) return true;
+        if (!disclosureTabOpened) {
+            disclosureTabOpened = true;
+            chrome.tabs.create({ url: chrome.runtime.getURL('disclosure.html') });
+        }
+        return false;
+    }
+
+    // --- Maintenance: reset extension state (recovery tool) ---
+    const resetStateBtn = document.getElementById('reset-state-btn');
+    if (resetStateBtn) {
+        resetStateBtn.addEventListener('click', () => {
+            if (!confirm("Reset extension state?\n\nClears any stuck session and removes the card overlay everywhere. Settings, decks, schedule, and any 2× skip debt are kept.")) return;
+            chrome.runtime.sendMessage({ type: 'RESET_SESSION_STATE' }, () => {
+                updateUIState(false, false);
+                setTimeout(startLiveStatusUpdates, 200);
+            });
+        });
+    }
+
+    // --- About / bug reports ---
+    // The report is assembled here rather than requested from the worker on
+    // purpose: a wedged or dead worker is exactly when a tester needs to file
+    // one (shared/diagnostics.js explains the full rationale + privacy contract).
+    (function setupAboutSection() {
+        const version = chrome.runtime.getManifest().version;
+        const footerVersion = document.getElementById('footer-version');
+        if (footerVersion) {
+            footerVersion.textContent = `v${version}`;
+            footerVersion.addEventListener('click', () => switchTab('help'));
+        }
+
+        const aboutVersion = document.getElementById('about-version');
+        if (aboutVersion) aboutVersion.textContent = version;
+        const aboutRenderer = document.getElementById('about-renderer');
+        if (aboutRenderer) {
+            chrome.storage.local.get('rendererV2', ({ rendererV2 }) => {
+                // Absent means classic (see content.js).
+                aboutRenderer.textContent = rendererV2 === true
+                    ? 'full deck support' : 'classic display';
+            });
+        }
+
+        // Contact points are ☐ until shared/support.js is filled in; render the
+        // links only when they exist so a dead link never ships.
+        const links = document.getElementById('about-links');
+        if (links && Support.PRIVACY_URL) {
+            const a = document.createElement('a');
+            a.href = Support.PRIVACY_URL;
+            a.target = '_blank';
+            a.rel = 'noreferrer';
+            a.textContent = 'Privacy policy ›';
+            links.appendChild(a);
+        }
+
+        // navigator.clipboard can reject in a popup that lost focus mid-collect;
+        // the execCommand path still works there. A copy button that silently
+        // fails is worse than no button, so both are tried before giving up.
+        async function copyText(text) {
+            try {
+                await navigator.clipboard.writeText(text);
+                return true;
+            } catch (_) { /* fall through */ }
+            const ta = document.createElement('textarea');
+            ta.value = text;
+            ta.style.cssText = 'position:fixed; top:-1000px; opacity:0;';
+            document.body.appendChild(ta);
+            ta.select();
+            let ok = false;
+            try { ok = document.execCommand('copy'); } catch (_) { ok = false; }
+            ta.remove();
+            return ok;
+        }
+
+        // One-click report: clipboard + destination in a single gesture. The
+        // report is far too long for a mailto body (URL length limits), and a
+        // tester who has to find the copy button, then find the form, then
+        // remember to paste, mostly just writes "it broke" instead.
+        const reportBtn = document.getElementById('report-bug-btn');
+        if (reportBtn) {
+            const href = Support.bugReportHref(`Bug report — v${version}`);
+            if (href) {
+                reportBtn.style.display = '';
+                reportBtn.addEventListener('click', async () => {
+                    reportBtn.disabled = true;
+                    reportBtn.textContent = 'Collecting…';
+                    let copied = false;
+                    try {
+                        const report = await Diagnostics.collect();
+                        const text = JSON.stringify(report, null, 2);
+                        copied = await copyText(text);
+                        console.log('Diagnostics report:\n' + text);
+                    } catch (e) {
+                        console.error('Diagnostics failed:', e);
+                    }
+                    // Open the destination regardless: a report without the blob
+                    // still beats no report at all.
+                    chrome.tabs.create({ url: href });
+                    reportBtn.textContent = copied
+                        ? '✓ Copied — paste it in' : 'Opened — see console for details';
+                    setTimeout(() => {
+                        reportBtn.textContent = 'Report a bug';
+                        reportBtn.disabled = false;
+                    }, 3000);
+                });
+            }
+        }
+
+        document.querySelectorAll('[data-copy-diagnostics]').forEach((btn) => {
+            btn.addEventListener('click', async () => {
+                const original = btn.textContent;
+                btn.disabled = true;
+                btn.textContent = 'Collecting…';
+                let report = null;
+                try {
+                    report = await Diagnostics.collect();
+                    btn.textContent = (await copyText(JSON.stringify(report, null, 2)))
+                        ? '✓ Copied to clipboard'
+                        : 'Copy blocked — logged to console';
+                } catch (e) {
+                    btn.textContent = 'Could not collect — see console';
+                    console.error('Diagnostics failed:', e);
+                }
+                // Always log it too: if the clipboard is unavailable the tester
+                // can still right-click → copy out of the console.
+                if (report) console.log('Diagnostics report:\n' + JSON.stringify(report, null, 2));
+                setTimeout(() => { btn.textContent = original; btn.disabled = false; }, 2500);
+            });
+        });
+    })();
+
     // --- Image Occlusion editor entry points ---
+    // Handoff rides in storage.session (transient; see background/io-menu.js).
+    // Oversized screenshots (5K displays) are re-encoded to fit the quota.
+    const IO_PAYLOAD_BYTE_LIMIT = 8 * 1024 * 1024;
+
+    function shrinkDataUrlInPopup(dataUrl) {
+        return new Promise((resolve, reject) => {
+            const img = new Image();
+            img.onload = () => {
+                const scale = Math.min(1, 4096 / Math.max(img.width, img.height));
+                const canvas = document.createElement('canvas');
+                canvas.width = Math.max(1, Math.round(img.width * scale));
+                canvas.height = Math.max(1, Math.round(img.height * scale));
+                canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+                resolve(canvas.toDataURL('image/jpeg', 0.85));
+            };
+            img.onerror = () => reject(new Error('could not decode screenshot'));
+            img.src = dataUrl;
+        });
+    }
+
     async function openIoEditorFromPopup(payload) {
-        await chrome.storage.local.set({
+        if (payload.dataUrl && payload.dataUrl.length > IO_PAYLOAD_BYTE_LIMIT) {
+            try {
+                payload = { ...payload, dataUrl: await shrinkDataUrlInPopup(payload.dataUrl) };
+            } catch (e) {
+                payload = { ...payload, dataUrl: null, error: String(e.message || e) };
+            }
+        }
+        await chrome.storage.session.set({
             ioEditorPayload: { ...payload, createdAt: Date.now() }
         });
         await chrome.tabs.create({ url: chrome.runtime.getURL('io-editor.html') });
@@ -763,12 +978,46 @@ document.addEventListener('DOMContentLoaded', () => {
         blacklistInput.addEventListener('input', () => {
             clearTimeout(_blSaveTimer);
             _blSaveTimer = setTimeout(() => {
-                chrome.storage.local.set({ blacklistEntries: parseBlacklist(blacklistInput.value) });
+                const entries = parseBlacklist(blacklistInput.value);
+                chrome.storage.local.set({ blacklistEntries: entries });
+                // Entries save fine pre-consent but stay inert (background
+                // gate); surface the disclosure so the user knows why.
+                if (entries.length) ensureFocusDisclosure();
             }, 400);
         });
     }
     autoResumeDelay.addEventListener('change', () => {
         chrome.storage.local.set({ autoResumeDelay: autoResumeDelay.value });
+    });
+
+    // "+ current site" quick-adds (Settings): grab the active tab's host and
+    // append it to the respective list, reusing the normal save paths.
+    async function activeTabHost() {
+        try {
+            const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+            const url = new URL(tab?.url || '');
+            if (!/^https?:$/.test(url.protocol)) return null;
+            return normalizeHost(url.hostname);
+        } catch (_) { return null; }
+    }
+    const wlAddBtn = document.getElementById('wl-add-current');
+    if (wlAddBtn) wlAddBtn.addEventListener('click', async () => {
+        const host = await activeTabHost();
+        if (!host || !whitelistInput) return;
+        if (!parseWhitelist(whitelistInput.value).includes(host)) {
+            whitelistInput.value = (whitelistInput.value.trim() ? whitelistInput.value.trim() + '\n' : '') + host;
+            chrome.storage.local.set({ lockdownWhitelist: parseWhitelist(whitelistInput.value) });
+        }
+    });
+    const blAddBtn = document.getElementById('bl-add-current');
+    if (blAddBtn) blAddBtn.addEventListener('click', async () => {
+        const host = await activeTabHost();
+        if (!host || !blacklistInput) return;
+        if (!parseBlacklist(blacklistInput.value).some(e => e.pattern === host)) {
+            blacklistInput.value = (blacklistInput.value.trim() ? blacklistInput.value.trim() + '\n' : '') + `${host} 5 30`;
+            chrome.storage.local.set({ blacklistEntries: parseBlacklist(blacklistInput.value) });
+            ensureFocusDisclosure();
+        }
     });
 
     startPassiveBtn.addEventListener('click', () => startTimer('passive'));
@@ -835,32 +1084,78 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     });
 
+    // Inline result line under the Add button — errors used to vanish into
+    // the console (a duplicate note looked like "nothing happened").
+    const addStatus = document.getElementById('add-status');
+    function setAddStatus(text, ok) {
+        if (!addStatus) return;
+        addStatus.textContent = text;
+        addStatus.style.color = ok ? '#2e7d32' : 'var(--danger)';
+    }
+
     addBtn.addEventListener('click', async () => {
-        const deck = deckSelector.value;
+        const createDeckSel = document.getElementById('create-deck-selector');
+        const deck = createDeckSel?.value || deckSelector.value;
         const model = modelSelector.value;
-        if(!deck || !model) return alert("Select deck and model");
+        if (!deck || !model) return setAddStatus('Pick a note type and a deck first.', false);
 
         const fields = {};
         document.querySelectorAll('.editable-field').forEach(el => {
             fields[el.dataset.field] = el.innerHTML;
         });
 
-        const res = await invokeAnkiConnect('addNote', {
-            note: { deckName: deck, modelName: model, fields: fields, tags: tagsInput.value.split(/\s+/).filter(Boolean) }
-        });
-        
-        if(res) {
-            alert("Added!");
+        setAddStatus('Adding…', true);
+        try {
+            await AnkiClient.invoke('addNote', {
+                note: { deckName: deck, modelName: model, fields: fields, tags: tagsInput.value.split(/\s+/).filter(Boolean) }
+            });
+            AnkiClient.noteResult(true);
+            setAddStatus(`Added to “${deck}” ✓`, true);
             document.querySelectorAll('.editable-field').forEach(el => el.innerHTML = '');
+        } catch (error) {
+            if (error.kind === 'api-error') {
+                let msg = `Anki refused the note: ${error.apiError}`;
+                if (/duplicate/i.test(error.apiError)) {
+                    msg = 'Duplicate — an identical note already exists.';
+                } else if (/cloze/i.test(error.apiError)) {
+                    msg = 'This note type is cloze-based — the first field needs a {{c1::…}} deletion.';
+                } else if (/empty/i.test(error.apiError)) {
+                    msg = "The first field can't be empty.";
+                }
+                setAddStatus(msg, false);
+            } else {
+                setAddStatus('Connection problem — see the status bar below.', false);
+                const state = AnkiClient.classifyError(error);
+                if (state) {
+                    AnkiClient.noteResult(false, error);
+                    setConnectionIssue({ state, checkedAt: Date.now() });
+                }
+            }
         }
     });
 
-    ['bold', 'italic', 'underline', 'insertUnorderedList'].forEach(cmd => {
-        const btn = document.getElementById(cmd + '-btn');
-        if(btn) btn.addEventListener('click', (e) => {
-            e.preventDefault();
-            if(activeEditor) { activeEditor.focus(); document.execCommand(cmd, false, null); }
+    // Formatting toolbar. The bullet button had a dead id mapping and ∫x / ✕
+    // were never wired at all — map commands to their real ids.
+    [['bold', 'bold-btn'], ['italic', 'italic-btn'], ['underline', 'underline-btn'],
+     ['insertUnorderedList', 'list-ul-btn'], ['superscript', 'sup-btn'],
+     ['subscript', 'sub-btn'], ['removeFormat', 'remove-format-btn']]
+        .forEach(([cmd, id]) => {
+            const btn = document.getElementById(id);
+            if (btn) btn.addEventListener('click', (e) => {
+                e.preventDefault();
+                if (activeEditor) { activeEditor.focus(); document.execCommand(cmd, false, null); }
+            });
         });
+
+    // ∫x — wrap the selection in inline-math delimiters (rendered by KaTeX).
+    const latexBtn = document.getElementById('latex-inline-btn');
+    if (latexBtn) latexBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        if (!activeEditor) return;
+        activeEditor.focus();
+        const sel = window.getSelection();
+        const text = sel ? sel.toString() : '';
+        document.execCommand('insertText', false, `\\(${text || 'x'}\\)`);
     });
 
     chrome.storage.onChanged.addListener((changes) => {
@@ -918,13 +1213,27 @@ document.addEventListener('DOMContentLoaded', () => {
         const lockStatusEl = document.getElementById('schedule-lock-status');
         if (!gridEl) return;
 
+        const FP = globalThis.FocusProfiles;
+        const barEl = document.getElementById('profile-bar');
+        const legendEl = document.getElementById('sched-legend');
+        const editorEl = document.getElementById('profile-editor');
+        const addBtn = document.getElementById('profile-add-btn');
+        const editSelBtn = document.getElementById('profile-edit-btn');
+
         const LOCK_DAYS = 3;
         const blank = () => Array.from({ length: 7 }, () => new Array(SLOTS).fill(false));
         let draft = blank();
         let painting = false;
-        let paintTo = true; // value applied during the current drag
+        let paintValue = false; // profile id (or false to erase) for this drag
         let editable = true;  // false while the 3-day lock is in force
         let lockedUntil = 0;
+        // Cells hold a profile id; profiles carry the quota + break length.
+        let profiles = FP.normalizeProfiles(null);
+        let selectedId = profiles[0].id;
+        let editingId = null;   // profile open in the editor (null = new)
+        let editorColor = FP.PALETTE[0];
+
+        const colorOf = (id) => (profiles.find(p => p.id === id) || {}).color || 'var(--black)';
 
         const slotLabel = (s) => `${String(Math.floor(s / 2)).padStart(2, '0')}:${s % 2 ? '30' : '00'}`;
         const cellOf = (day, slot) => gridEl.querySelector(`.sched-cell[data-day="${day}"][data-slot="${slot}"]`);
@@ -939,26 +1248,36 @@ document.addEventListener('DOMContentLoaded', () => {
                     chrome.runtime.sendMessage({ type: 'SCHEDULE_UPDATED' });
                     if (statusEl) statusEl.textContent = 'Saved ✓';
                 });
+                // A painted grid saves fine pre-consent but won't engage
+                // (background gate); surface the disclosure once.
+                if (draft.some(d => d.some(Boolean))) ensureFocusDisclosure();
             }, 150);
         }
 
-        function setCell(day, slot, on) {
+        function paintCell(el, value) {
+            el.classList.toggle('on', !!value);
+            el.style.background = value ? colorOf(value) : '';
+            el.title = value ? (profiles.find(p => p.id === value) || {}).name || '' : '';
+        }
+        function setCell(day, slot, value) {
             if (!editable) return;
-            draft[day][slot] = on;
+            draft[day][slot] = value;
             const el = cellOf(day, slot);
-            if (el) el.classList.toggle('on', on);
+            if (el) paintCell(el, value);
             markDirty();
         }
+        // Day/time labels fill with the selected profile, or clear when the
+        // whole row/column already belongs to it.
         function toggleDay(day) {
             if (!editable) return;
-            const allOn = draft[day].every(Boolean);
-            for (let s = 0; s < SLOTS; s++) setCell(day, s, !allOn);
+            const allMine = draft[day].every(v => v === selectedId);
+            for (let s = 0; s < SLOTS; s++) setCell(day, s, allMine ? false : selectedId);
             persist();
         }
         function toggleRow(slot) {
             if (!editable) return;
-            const allOn = draft.every(d => d[slot]);
-            for (let day = 0; day < 7; day++) setCell(day, slot, !allOn);
+            const allMine = draft.every(d => d[slot] === selectedId);
+            for (let day = 0; day < 7; day++) setCell(day, slot, allMine ? false : selectedId);
             persist();
         }
 
@@ -993,15 +1312,16 @@ document.addEventListener('DOMContentLoaded', () => {
                     cell.className = 'sched-cell' + (slot % 2 === 0 ? ' on-hour' : '');
                     cell.dataset.day = day;
                     cell.dataset.slot = slot;
-                    if (draft[day][slot]) cell.classList.add('on');
+                    paintCell(cell, draft[day][slot]);
                     cell.addEventListener('mousedown', (e) => {
                         if (!editable) return;
                         e.preventDefault();
                         painting = true;
-                        paintTo = !draft[day][slot];
-                        setCell(day, slot, paintTo);
+                        // Same profile again = erase; anything else = repaint.
+                        paintValue = (draft[day][slot] === selectedId) ? false : selectedId;
+                        setCell(day, slot, paintValue);
                     });
-                    cell.addEventListener('mouseenter', () => { if (painting) setCell(day, slot, paintTo); });
+                    cell.addEventListener('mouseenter', () => { if (painting) setCell(day, slot, paintValue); });
                     row.appendChild(cell);
                 }
                 gridEl.appendChild(row);
@@ -1016,10 +1336,15 @@ document.addEventListener('DOMContentLoaded', () => {
             if (clearBtn) clearBtn.disabled = !editable;
             if (workdaysBtn) workdaysBtn.disabled = !editable;
             if (lockCheckbox) lockCheckbox.disabled = frozen; // can't un-lock while frozen
+            // The lock also freezes the profiles themselves — editing "20 cards"
+            // down to "1 card" mid-commitment would be a trivial way out.
+            if (addBtn) addBtn.disabled = !editable;
+            if (editSelBtn) editSelBtn.disabled = !editable;
+            if (!editable) closeEditor();
             gridEl.style.opacity = editable ? '' : '0.6';
             if (lockStatusEl) {
                 if (frozen) {
-                    lockStatusEl.textContent = `Locked until ${new Date(lockedUntil).toLocaleString()} — grid is frozen; you can't edit blocks away or un-lock early.`;
+                    lockStatusEl.textContent = `Locked until ${new Date(lockedUntil).toLocaleString()} — grid and profiles are frozen; you can't edit blocks away, change a profile's quota, or un-lock early.`;
                 } else if (locked) {
                     lockStatusEl.textContent = 'Active — grid is committed. Untick to deactivate, or edit and Save to re-lock 3 days.';
                 } else {
@@ -1033,8 +1358,127 @@ document.addEventListener('DOMContentLoaded', () => {
         if (workdaysBtn) workdaysBtn.addEventListener('click', () => {
             if (!editable) return;
             for (let day = 1; day <= 5; day++)
-                for (let s = 18; s < 34; s++) draft[day][s] = true; // Mon–Fri 09:00–17:00
+                for (let s = 18; s < 34; s++) draft[day][s] = selectedId; // Mon–Fri 09:00–17:00
             render(); persist();
+        });
+
+        // ---- Profiles: chips, selection, inline editor ----
+        function persistProfiles(after) {
+            chrome.storage.local.set({ focusProfiles: profiles }, () => {
+                chrome.runtime.sendMessage({ type: 'SCHEDULE_UPDATED' });
+                if (after) after();
+            });
+        }
+
+        function renderProfileBar() {
+            if (!barEl) return;
+            barEl.innerHTML = '';
+            profiles.forEach(p => {
+                const chip = document.createElement('button');
+                chip.type = 'button';
+                chip.className = 'profile-chip' + (p.id === selectedId ? ' selected' : '');
+                const dot = document.createElement('span');
+                dot.className = 'dot';
+                dot.style.background = p.color;
+                const name = document.createElement('span');
+                name.textContent = p.name;
+                const meta = document.createElement('span');
+                meta.className = 'meta';
+                const mm = p.minutes, ss = String(p.seconds).padStart(2, '0');
+                meta.textContent = `${p.cards}c · ${mm}:${ss}`;
+                chip.append(dot, name, meta);
+                chip.title = `${p.name} — ${p.cards} cards per session, ${mm}:${ss} break`;
+                chip.addEventListener('click', () => {
+                    selectedId = p.id;
+                    renderProfileBar();
+                    if (!editorEl.hidden) openEditor(p.id);
+                });
+                barEl.appendChild(chip);
+            });
+            if (legendEl) {
+                const sel = profiles.find(p => p.id === selectedId) || profiles[0];
+                legendEl.innerHTML = '';
+                const sw = document.createElement('span');
+                sw.className = 'sw';
+                sw.style.background = sel ? sel.color : '';
+                sw.style.borderColor = sel ? sel.color : '';
+                legendEl.append(sw, document.createTextNode(` painting: ${sel ? sel.name : '—'}`));
+            }
+        }
+
+        function renderEditorColors() {
+            const wrap = document.getElementById('pe-colors');
+            if (!wrap) return;
+            wrap.innerHTML = '';
+            FP.PALETTE.forEach(c => {
+                const b = document.createElement('button');
+                b.type = 'button';
+                b.className = 'pe-color' + (c === editorColor ? ' selected' : '');
+                b.style.background = c;
+                b.title = c;
+                b.addEventListener('click', () => { editorColor = c; renderEditorColors(); });
+                wrap.appendChild(b);
+            });
+        }
+
+        function openEditor(id) {
+            if (!editorEl) return;
+            editingId = id;
+            const p = id ? profiles.find(x => x.id === id) : null;
+            document.getElementById('pe-name').value = p ? p.name : '';
+            document.getElementById('pe-cards').value = p ? p.cards : 10;
+            document.getElementById('pe-min').value = p ? p.minutes : 5;
+            document.getElementById('pe-sec').value = p ? p.seconds : 0;
+            editorColor = p ? p.color : FP.PALETTE[profiles.length % FP.PALETTE.length];
+            renderEditorColors();
+            // The last profile must stay: schedule cells reference one.
+            document.getElementById('pe-delete').style.display =
+                (p && profiles.length > 1) ? '' : 'none';
+            editorEl.hidden = false;
+        }
+        function closeEditor() { if (editorEl) editorEl.hidden = true; editingId = null; }
+
+        if (addBtn) addBtn.addEventListener('click', () => { if (editable) openEditor(null); });
+        if (editSelBtn) editSelBtn.addEventListener('click', () => { if (editable) openEditor(selectedId); });
+        document.getElementById('pe-cancel')?.addEventListener('click', closeEditor);
+        document.getElementById('pe-save')?.addEventListener('click', () => {
+            if (!editable) return;
+            const draftProfile = FP.sanitize({
+                id: editingId || FP.makeId(),
+                name: document.getElementById('pe-name').value,
+                cards: document.getElementById('pe-cards').value,
+                minutes: document.getElementById('pe-min').value,
+                seconds: document.getElementById('pe-sec').value,
+                color: editorColor,
+            }, profiles.length);
+            const i = profiles.findIndex(p => p.id === draftProfile.id);
+            if (i >= 0) profiles[i] = draftProfile;
+            else profiles.push(draftProfile);
+            selectedId = draftProfile.id;
+            persistProfiles(() => {
+                renderProfileBar();
+                render();       // chips + any cells using this profile's color
+                closeEditor();
+                if (statusEl) statusEl.textContent = 'Saved ✓';
+            });
+        });
+        document.getElementById('pe-delete')?.addEventListener('click', () => {
+            if (!editable || !editingId || profiles.length < 2) return;
+            const p = profiles.find(x => x.id === editingId);
+            const used = draft.some(d => d.some(v => v === editingId));
+            if (!confirm(`Delete the “${p ? p.name : ''}” profile?` +
+                (used ? '\n\nThe blocks using it will be cleared from the schedule.' : ''))) return;
+            profiles = profiles.filter(x => x.id !== editingId);
+            draft = draft.map(d => d.map(v => (v === editingId ? false : v)));
+            selectedId = profiles[0].id;
+            persistProfiles(() => {
+                chrome.storage.local.set({ focusSchedule: draft }, () => {
+                    chrome.runtime.sendMessage({ type: 'SCHEDULE_UPDATED' });
+                    renderProfileBar();
+                    render();
+                    closeEditor();
+                });
+            });
         });
         if (saveBtn) saveBtn.addEventListener('click', () => {
             if (!editable) return;
@@ -1051,8 +1495,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 refreshLockUI();
             });
         });
-        if (lockCheckbox) lockCheckbox.addEventListener('change', () => {
+        if (lockCheckbox) lockCheckbox.addEventListener('change', async () => {
             if (lockCheckbox.checked) {
+                if (!(await ensureFocusDisclosure())) { lockCheckbox.checked = false; return; }
                 const ok = confirm(
                     `Lock this schedule for ${LOCK_DAYS} days?\n\n` +
                     `Filled blocks already hold Focus (Emergency Unlock is the only bail). ` +
@@ -1072,16 +1517,30 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         });
 
-        chrome.storage.local.get(['focusSchedule', 'scheduleLocked', 'scheduleLockedUntil'], (d) => {
+        chrome.storage.local.get([
+            'focusSchedule', 'scheduleLocked', 'scheduleLockedUntil', 'focusProfiles',
+            'cardsPerLockdown', 'lockdownTimerMinutes', 'lockdownTimerSeconds',
+        ], (d) => {
+            // First run seeds one profile from the manual Focus settings, so an
+            // existing schedule keeps its current quota and break length.
+            profiles = FP.normalizeProfiles(d.focusProfiles, d);
+            selectedId = profiles[0].id;
+            const hadProfiles = Array.isArray(d.focusProfiles) && d.focusProfiles.length > 0;
+
             if (Array.isArray(d.focusSchedule) && d.focusSchedule.length === 7) {
-                draft = d.focusSchedule.map(row => {
-                    const arr = new Array(SLOTS).fill(false);
-                    for (let i = 0; i < SLOTS; i++) arr[i] = !!(row && row[i]);
-                    return arr;
-                });
+                // Pre-profiles grids stored booleans; `true` becomes the first
+                // profile. Persisted below so the migration happens once.
+                draft = FP.migrateSchedule(d.focusSchedule, profiles[0].id);
             }
+            const needsWrite = !hadProfiles ||
+                JSON.stringify(draft) !== JSON.stringify(d.focusSchedule || draft);
+            if (needsWrite) {
+                chrome.storage.local.set({ focusProfiles: profiles, focusSchedule: draft });
+            }
+
             lockedUntil = d.scheduleLockedUntil || 0;
             if (lockCheckbox) lockCheckbox.checked = !!d.scheduleLocked;
+            renderProfileBar();
             render();
             refreshLockUI();
             if (statusEl) statusEl.textContent = '';

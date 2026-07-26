@@ -560,6 +560,20 @@
         const aEl = document.getElementById('anki-answer');
         if (aEl) aEl.innerHTML = aHtml;
 
+        // On Anki's own back page the front's markup is NOT in the document
+        // (only what the template embeds via {{FrontSide}}), so our hidden
+        // question copy must be MARKUP ONLY — everything that consumes it
+        // (one-by-one hints, autoplay prefix-skip) matches by class, never
+        // id. Its ids are stripped because duplicate ids shadow the answer's:
+        // getElementById/querySelector return the FIRST match, so deck JS
+        // mutated the invisible copy. Real casualty: Image Occlusion's
+        // anti-flash script revealed the hidden question's #io-original and
+        // the ANSWER's image stayed `visibility:hidden` — masks with no
+        // image. (Scripts inside the copy are likewise left inert below.)
+        if (isAnswer) {
+            qEl.querySelectorAll('[id]').forEach(el => el.removeAttribute('id'));
+        }
+
         rewriteImages(root, payload.imageDataUrls);
         renderMath(root);
 
@@ -586,15 +600,26 @@
             }
         }
 
-        activateScripts(root);
+        // Only the VISIBLE side's template scripts run — Anki renders each
+        // side as a fresh page containing that side's HTML alone, so a back
+        // template never sees the front's scripts re-fire (templates that
+        // need front code on the back embed it via {{FrontSide}}, which is
+        // already part of the answer HTML). Re-running the question copy's
+        // scripts also re-targeted the id-stripped/hidden markup above.
+        activateScripts(isAnswer && aEl ? aEl : qEl);
         attachMediaListeners(root);
 
-        // AnKing one-by-one: answer side only, honoring the per-note opt-out
-        // marker (present but empty) and requiring actual clozes.
-        if (isAnswer && payload.oneByOne && aEl) {
+        // One-by-one follows the note itself (no extension setting): AnKing
+        // note types emit a #one-by-one marker whose content is the field
+        // value — non-empty means the note wants one-by-one; empty or absent
+        // means normal reveal. If the template's OWN script already wrapped
+        // the clozes (their native implementation ran in the sandbox), our
+        // port yields — double-wrapping nests replacers inside replacers.
+        if (isAnswer && aEl) {
             const marker = aEl.querySelector('#one-by-one');
-            const optedOut = marker && marker.textContent.trim() === '';
-            if (!optedOut && aEl.querySelector('.cloze')) setupAnkingOneByOne();
+            const active = marker && marker.textContent.trim() !== '';
+            const alreadyWrapped = !!aEl.querySelector('.cloze-replacer');
+            if (active && !alreadyWrapped && aEl.querySelector('.cloze')) setupAnkingOneByOne();
         }
 
         // Autoplay = this side's NEW audio. The answer usually re-includes the

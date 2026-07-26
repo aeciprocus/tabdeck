@@ -31,18 +31,74 @@ export async function forceDeckReview(deckName) {
     return invokeAnkiConnect('guiDeckReview', { name: deckName });
 }
 
+// How many opening polls may reject `excludeCardId` before we accept it. Anki
+// can legitimately re-serve the SAME card immediately (pressing Again on the
+// last card in learning), so the exclusion has to be a brief grace period and
+// not a hard filter — otherwise that case would poll out and read as
+// "deck finished", ending the session early.
+// 6 polls ≈ 900ms at the 150ms interval. The old 4 (~600ms) was too tight for
+// collections whose answer op commits slowly (heavy add-on after_answer hooks,
+// AnkiHub): the reviewer genuinely hadn't advanced yet, the stale card was
+// accepted, and the user saw the card they'd just rated come straight back.
+// Costs nothing when Anki advances promptly — the loop exits on first change.
+const STALE_CARD_TRIES = 6;
+
 // Ask Anki what card its reviewer is showing, polling until it actually has
 // one. Replaces the old fixed 300ms sleep after guiDeckReview: on a slow
 // machine or big collection the reviewer can take longer than any fixed wait
 // to render, and a too-early null here used to read as "deck finished".
 // Bounded: ~1.5s worst case, returns as soon as a card appears.
-export async function getCurrentCardAfterReview(tries = 10, intervalMs = 150) {
+//
+// Polls BEFORE sleeping. The old order paid a guaranteed 150ms on every single
+// card even though Anki has almost always advanced by the time guiAnswerCard
+// has returned. `excludeCardId` is what makes the immediate first poll safe:
+// pass the card just answered and a not-yet-advanced reviewer is detected and
+// retried instead of re-rendering the card the user already rated.
+export async function getCurrentCardAfterReview(tries = 10, intervalMs = 150, excludeCardId = null) {
+    let stale = null;
     for (let i = 0; i < tries; i++) {
-        await new Promise(r => setTimeout(r, intervalMs));
+        if (i > 0) await new Promise(r => setTimeout(r, intervalMs));
         const card = await invokeAnkiConnect('guiCurrentCard');
-        if (card && card.cardId) return card;
+        if (card && card.cardId) {
+            if (card.cardId !== excludeCardId || i >= STALE_CARD_TRIES) return card;
+            stale = card; // reviewer hasn't advanced yet — give it a beat
+        }
     }
-    return null;
+    return stale;
+}
+
+// Is `cardDeck` the deck we're reviewing, or one of its subdecks?
+function deckMatches(cardDeck, deckName) {
+    return !!cardDeck && (cardDeck === deckName || cardDeck.startsWith(deckName + '::'));
+}
+
+// Get the card the reviewer should show next, forcing review mode only when it
+// isn't already showing one.
+//
+// Asking guiCurrentCard FIRST is not just an optimisation — it is what keeps
+// Anki from crashing. guiAnswerCard/guiUndo return as soon as Anki *starts* the
+// operation; the collection op finishes on a background thread and its callback
+// (reviewer.after_answer) then does `self.card.load()`. guiDeckReview goes
+// through moveToState('overview'), and leaving the review state runs
+// Reviewer.cleanup(), which sets reviewer.card = None. Calling guiDeckReview
+// while an answer is still in flight therefore hands that callback a None card:
+//   AttributeError: 'NoneType' object has no attribute 'load'
+// A card already being on screen means the reviewer is alive and no teardown is
+// needed, so we poll it forward instead.
+export async function getOrStartReview(deckName, excludeCardId = null) {
+    let card = await invokeAnkiConnect('guiCurrentCard');
+
+    // Reviewer is up but still on the card we just answered/undid: wait for it
+    // to advance on its own rather than forcing a state change underneath it.
+    if (card && card.cardId && card.cardId === excludeCardId) {
+        card = await getCurrentCardAfterReview(10, 150, excludeCardId);
+    }
+    if (card && card.cardId && deckMatches(card.deckName, deckName)) return card;
+
+    // No card (or the wrong deck) — safe to move Anki into review mode. A null
+    // guiCurrentCard also means any pending answer op has already landed.
+    if (!(await forceDeckReview(deckName))) return null;
+    return getCurrentCardAfterReview(10, 150, excludeCardId);
 }
 
 // Lightweight pre-flight: returns true iff Anki currently has a card to show
@@ -110,10 +166,12 @@ export async function undoViaGui(beforeCardId) {
         console.warn("MIRROR: guiUndo returned no result (nothing to undo?)");
         return false;
     }
+    // Poll before sleeping — a fast undo lands well inside the old 150ms that
+    // every Ctrl+Z used to pay before the first check.
     for (let i = 0; i < 10; i++) {
-        await new Promise(r => setTimeout(r, 150));
         const cur = await invokeAnkiConnect('guiCurrentCard');
         if (cur && cur.cardId && cur.cardId !== beforeCardId) break;
+        await new Promise(r => setTimeout(r, 150));
     }
     return true;
 }

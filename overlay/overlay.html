@@ -11,34 +11,60 @@
 </head>
 <body>
   <div id="shell">
+    <!-- Focus progress bar, pinned to the top edge like the classic renderer's
+         .lockdown-progress-container. Hidden outside a Focus session. -->
+    <div id="progress-bar" hidden><div id="progress-fill"></div></div>
+    <!-- Focus header, classic layout: label left; pause, unlock, then the
+         cards-remaining counter box on the right (same order as the classic
+         renderer's .lockdown-header). In passive mode only the deck name
+         shows. -->
     <header id="bar">
       <span id="deck-name"></span>
-      <span id="progress" hidden><span id="progress-text"></span></span>
       <span id="bar-actions">
-        <button id="btn-pause" class="chip" hidden title="Hide for 15 seconds (once per session)">⏸ 15s</button>
-        <button id="btn-unlock" class="chip danger" hidden title="Skip this session — next one costs 2×">Emergency Unlock</button>
+        <button id="btn-pause" hidden title="Give yourself a 15-second break (one-time use)">⏸ 15s</button>
+        <button id="btn-unlock" hidden title="Skip this session — the next one costs 2× cards">Emergency Unlock</button>
+        <span id="progress" hidden><span id="progress-text"></span></span>
       </span>
     </header>
+
+    <div id="conn-banner" hidden></div>
 
     <div id="card-area">
       <div id="status" class="status">Connecting…</div>
       <!-- sandbox iframe is created here per card side -->
     </div>
 
+    <!-- Tag strip, same slot and same leaf-only labels as the classic
+         renderer (Settings → "Show tags under the card"). -->
+    <div id="tag-strip" hidden></div>
+
+    <!-- Bottom bar, classic design (buildInternalCSS's .anki-card-controls):
+         Edit chip left, Show Answer / ease buttons centered, More chip right.
+         Ease buttons carry the classic colored underline and "(N)" key hint;
+         next-review intervals live in the tooltip, not a sublabel. -->
     <footer id="controls" hidden>
-      <div id="row-secondary">
-        <button id="btn-undo" class="chip" title="Undo last answer (Ctrl+Z)">↶ Undo</button>
-        <button id="btn-audio" class="chip" title="Replay audio (R)" hidden>🔊 Replay</button>
+      <button id="btn-edit" class="chip" title="Edit this card's fields (E)">Edit</button>
+      <div id="controls-center">
+        <button id="btn-show-answer">Show Answer <span class="sa-hint">(Space)</span></button>
+        <div id="ease-row" hidden>
+          <button class="ease" data-ease="1">Again (1)</button>
+          <button class="ease" data-ease="2">Hard (2)</button>
+          <button class="ease" data-ease="3">Good (3)</button>
+          <button class="ease" data-ease="4">Easy (4)</button>
+        </div>
       </div>
-      <button id="btn-show-answer">Show Answer <kbd>space</kbd></button>
-      <div id="ease-row" hidden>
-        <button class="ease" data-ease="1"><span class="ease-label">Again</span><span class="ease-ivl" id="ivl-1"></span></button>
-        <button class="ease" data-ease="2"><span class="ease-label">Hard</span><span class="ease-ivl" id="ivl-2"></span></button>
-        <button class="ease" data-ease="3"><span class="ease-label">Good</span><span class="ease-ivl" id="ivl-3"></span></button>
-        <button class="ease" data-ease="4"><span class="ease-label">Easy</span><span class="ease-ivl" id="ivl-4"></span></button>
+      <div id="more-wrap">
+        <button id="btn-more" class="chip" title="More actions">More ▾</button>
+        <div id="more-menu" hidden>
+          <div id="more-items"></div>
+          <div class="more-sep"></div>
+          <button id="btn-undo">↶ Undo <span class="mkbd">⌘Z</span></button>
+        </div>
       </div>
     </footer>
   </div>
+  <div id="toast" hidden></div>
+  <script src="../shared/card-menu.js"></script>
   <script src="overlay.js"></script>
 </body>
 </html>

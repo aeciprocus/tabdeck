@@ -469,8 +469,16 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         // Image handed over by the background/popup (context menu, screenshot).
+        // Lives in storage.session (transient); the storage.local read is a
+        // one-release migration fallback for a payload stranded by the update.
         try {
-            const { ioEditorPayload } = await chrome.storage.local.get('ioEditorPayload');
+            let { ioEditorPayload } = await chrome.storage.session.get('ioEditorPayload');
+            if (!ioEditorPayload) {
+                ({ ioEditorPayload } = await chrome.storage.local.get('ioEditorPayload'));
+                if (ioEditorPayload) chrome.storage.local.remove('ioEditorPayload');
+            } else {
+                chrome.storage.session.remove('ioEditorPayload');
+            }
             if (ioEditorPayload) {
                 meta.pageUrl = ioEditorPayload.pageUrl || '';
                 meta.sourceUrl = ioEditorPayload.sourceUrl || '';

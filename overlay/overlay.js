@@ -17,24 +17,56 @@
 
     const mode = (location.hash || '').includes('lockdown') ? 'lockdown' : 'passive';
     document.body.classList.add(mode);
-    const dark = window.matchMedia?.('(prefers-color-scheme: dark)')?.matches === true;
-    if (dark) document.body.classList.add('dark');
+    // Same theme source as the classic renderer: the extension's darkMode
+    // setting, NOT prefers-color-scheme — switching Card display must never
+    // flip the palette. Applied async; the shell starts light like classic.
+    let dark = false;
+    function applyDark(value) {
+        const next = value === true;
+        if (next === dark) return;
+        dark = next;
+        document.body.classList.toggle('dark', dark);
+        // Re-render the current side so the sandbox picks up the night
+        // classes (skipped mid-edit; the next card gets it instead).
+        if (currentCard && !fieldEditorOpen()) renderSide(side);
+    }
+    chrome.storage.local.get('darkMode').then(({ darkMode }) => applyDark(darkMode)).catch(() => {});
 
     const $ = id => document.getElementById(id);
     const cardArea = $('card-area'), statusEl = $('status');
     const controls = $('controls'), showAnswerBtn = $('btn-show-answer'), easeRow = $('ease-row');
     const progressEl = $('progress'), progressText = $('progress-text');
     const pauseBtn = $('btn-pause'), unlockBtn = $('btn-unlock');
-    const undoBtn = $('btn-undo'), audioBtn = $('btn-audio');
+    const undoBtn = $('btn-undo');
+    const editBtn = $('btn-edit'), moreBtn = $('btn-more'), moreMenu = $('more-menu');
+    const moreItems = $('more-items'), toastEl = $('toast');
+    const connBanner = $('conn-banner');
+    const deckNameEl = $('deck-name'), tagStrip = $('tag-strip');
+    const progressBar = $('progress-bar'), progressFill = $('progress-fill');
+
+    // Settings → "Show tags under the card", shared with the classic renderer.
+    let showTags = false;
+    chrome.storage.local.get('showCardTags').then(({ showCardTags }) => {
+        showTags = showCardTags === true;
+        if (currentCard) renderTagStrip(currentCard.tags);
+    }).catch(() => {});
+    chrome.storage.onChanged.addListener((changes, area) => {
+        if (area !== 'local') return;
+        if (changes.showCardTags) {
+            showTags = changes.showCardTags.newValue === true;
+            renderTagStrip(currentCard?.tags);
+        }
+        if ('darkMode' in changes) applyDark(changes.darkMode.newValue);
+    });
 
     let currentCard = null;
     let side = 'question';
+    let awaitingNext = false;  // rated, waiting for the next card (old card stays up)
     let sandboxFrame = null;
     let sandboxNonce = null;
     let autoplayFiles = [];
     let replayFiles = [];
     let typedAnswer = '';          // {{type:...}} input, carried question → answer
-    let oneByOneCloze = false;     // AnKing one-by-one setting, re-read per card
     // Per-review-session template storage (cleared with this frame's lifetime).
     let storageSnapshot = { local: {}, session: {} };
     let refreshSeq = 0;
@@ -42,6 +74,15 @@
     function setStatus(text) {
         statusEl.textContent = text;
         statusEl.style.display = text ? 'flex' : 'none';
+    }
+
+    // Self-healing pull: a lost poke (frame still loading when it was sent,
+    // worker asleep) must never strand the shell — ask again shortly.
+    // Single-flight; cheap no-op when the answer hasn't changed.
+    let retryTimer = null;
+    function scheduleRetry(ms = 1200) {
+        if (retryTimer) return;
+        retryTimer = setTimeout(() => { retryTimer = null; refresh(); }, ms);
     }
 
     // ---- Sandbox lifecycle ----
@@ -76,7 +117,7 @@
             } else if (msg.t === 'rendered') {
                 autoplayFiles = msg.autoplayFiles || [];
                 replayFiles = msg.replayFiles || [];
-                audioBtn.hidden = replayFiles.length === 0;
+                syncAudioItems();
                 if (autoplayFiles.length && currentCard) {
                     chrome.runtime.sendMessage({
                         type: 'AUTOPLAY_CARD_AUDIO',
@@ -113,6 +154,9 @@
         side = newSide;
         setStatus('');
         closeFieldEditor();
+        closeCardInfo();
+        // Un-freeze the ease buttons a mid-advance answer() disabled.
+        easeRow.querySelectorAll('.ease').forEach(b => { b.disabled = false; });
         mountSandbox({
             side,
             question: currentCard.question || '',
@@ -126,7 +170,6 @@
             storage: storageSnapshot,
             theme: { dark },
             mode,
-            oneByOne: oneByOneCloze,
         });
         controls.hidden = false;
         showAnswerBtn.hidden = side !== 'question';
@@ -135,8 +178,12 @@
     }
 
     function fillIntervals() {
+        // Classic-design ease buttons carry no interval sublabel — keep the
+        // next-review times reachable as hover tooltips instead.
         const ivls = currentCard.nextReviews || [];
-        for (let i = 1; i <= 4; i++) $(`ivl-${i}`).textContent = ivls[i - 1] || '';
+        easeRow.querySelectorAll('.ease').forEach((btn, i) => {
+            btn.title = ivls[i] ? `Next review: ${ivls[i]}` : '';
+        });
     }
 
     function showAnswer() {
@@ -148,12 +195,18 @@
         if (!currentCard || side !== 'answer') return;
         const answered = currentCard.cardId;
         currentCard = null;
+        awaitingNext = true;
         typedAnswer = '';
         closeFieldEditor();
-        destroySandbox();
-        controls.hidden = true;
-        setStatus('…');
-        chrome.runtime.sendMessage({ type: 'ANSWER_CARD', ease, cardId: answered });
+        // The rated card STAYS on screen until the next one is ready — no
+        // "Fetching card…" blank between cards. Freeze the ease buttons so
+        // it can't look ratable twice (every control no-ops on
+        // currentCard === null, and the background drops stale ratings by
+        // cardId anyway — this is just honest UI).
+        easeRow.querySelectorAll('.ease').forEach(b => { b.disabled = true; });
+        try {
+            chrome.runtime.sendMessage({ type: 'ANSWER_CARD', ease, cardId: answered }).catch(() => {});
+        } catch (_) {}
         // Lockdown: background pushes the next card (SHOW_CARD → poke).
         // Passive: background hides us. Either way a refresh poke or unmount
         // arrives; the fallback pull below covers a lost poke.
@@ -162,22 +215,14 @@
 
     function showDone(deck) {
         currentCard = null;
+        awaitingNext = false;
         destroySandbox();
         controls.hidden = true;
         setStatus(deck ? `“${deck}” is finished for now 🎉` : 'Finished for now 🎉');
     }
 
-    // ---- Authoritative pull ----
-    async function refresh() {
-        const seq = ++refreshSeq;
-        let resp = null;
-        try {
-            resp = await chrome.runtime.sendMessage({ type: 'GET_CURRENT_CARD' });
-        } catch (_) {}
-        if (seq !== refreshSeq) return;               // superseded
-        if (!resp) { setStatus('Reconnecting…'); return; }
-
-        const { card, lockdown } = resp;
+    // ---- Live shell state (progress + connection) ----
+    function applyLockdownUi(lockdown) {
         if (lockdown?.active) {
             progressEl.hidden = false;
             progressText.textContent = `${lockdown.completed} / ${lockdown.total}`;
@@ -185,27 +230,124 @@
             pauseBtn.disabled = !!lockdown.pauseUsed;
             if (lockdown.pauseUsed) pauseBtn.textContent = '15s used';
             unlockBtn.hidden = !!lockdown.debt;
+            // Same furniture as the classic renderer: a top progress bar and a
+            // "FOCUS MODE" label in place of the deck name.
+            deckNameEl.textContent = 'Focus Mode';
+            progressBar.hidden = false;
+            const pct = lockdown.total > 0
+                ? Math.min(100, (lockdown.completed / lockdown.total) * 100) : 0;
+            progressFill.style.width = `${pct}%`;
         } else {
             progressEl.hidden = true;
             pauseBtn.hidden = true;
             unlockBtn.hidden = true;
+            progressBar.hidden = true;
+            deckNameEl.textContent = currentCard?.deckName || '';
         }
+    }
 
-        if (!card) {
-            if (!currentCard) setStatus(mode === 'lockdown' ? 'Fetching card…' : 'Waiting…');
+    // Tag strip: leaf label only, full path in the tooltip — the deep AnKing
+    // paths are unreadable as pills (same rule as content.js tagLeaf).
+    function renderTagStrip(tags) {
+        if (!showTags || !Array.isArray(tags) || tags.length === 0) {
+            tagStrip.hidden = true;
+            tagStrip.textContent = '';
             return;
         }
-        if (currentCard && card.cardId === currentCard.cardId) {
+        tagStrip.textContent = '';
+        for (const t of tags) {
+            const parts = String(t).split('::').filter(Boolean);
+            const leaf = parts.length ? parts[parts.length - 1] : String(t);
+            const chip = document.createElement('span');
+            chip.className = 'tag-chip';
+            chip.title = t;
+            chip.textContent = /^[#$!^]/.test(leaf) ? leaf : `#${leaf}`;
+            tagStrip.appendChild(chip);
+        }
+        tagStrip.hidden = false;
+    }
+
+    // Persistent-failure surfacing: a lockdown session must explain itself
+    // when Anki stops answering instead of hanging on "Fetching card…".
+    const CONNECTION_COPY = {
+        UNREACHABLE: "Anki isn't reachable — reopen Anki and this session will continue.",
+        TIMEOUT: 'Anki is busy or showing a dialog — bring the Anki window to the front.',
+        PROFILE_NOT_OPEN: 'No Anki profile is open — pick your profile in the Anki window.',
+        ORIGIN_BLOCKED: 'Anki refused the connection — open the extension popup for a one-click fix.',
+        APIKEY_REQUIRED: 'AnkiConnect needs its API key — set it in the extension popup (Settings).',
+        FOREIGN_SERVICE: "Something else is using Anki's port — open the extension popup for fixes.",
+        OLD_ANKICONNECT: 'The AnkiConnect add-on needs an update (Tools → Add-ons → Check for Updates).',
+        PERMISSION_DENIED: 'Anki declined access — open the extension popup to request it again.',
+    };
+
+    function applyShellState(msg) {
+        applyLockdownUi(msg.lockdown);
+        const copy = mode === 'lockdown' && msg.connection
+            ? CONNECTION_COPY[msg.connection.state]
+            : null;
+        connBanner.hidden = !copy;
+        if (copy) connBanner.textContent = '⚠ ' + copy;
+    }
+
+    // Data-light Port from the background: session progress and connection
+    // health arrive PUSHED (no pokes, no polling). Card data never rides it —
+    // cards stay on the authenticated GET_CURRENT_CARD pull below. When the
+    // MV3 worker idles out, Chrome closes the port; refresh() reconnects
+    // lazily and the fresh connection receives a full snapshot.
+    let shellPort = null;
+    function connectShellPort() {
+        if (shellPort) return;
+        try {
+            shellPort = chrome.runtime.connect({ name: 'overlay-shell' });
+        } catch (_) { shellPort = null; return; }
+        shellPort.onMessage.addListener((msg) => {
+            if (msg && msg.t === 'shell-state') applyShellState(msg);
+        });
+        shellPort.onDisconnect.addListener(() => { shellPort = null; });
+    }
+
+    // ---- Authoritative pull ----
+    async function refresh() {
+        connectShellPort();
+        const seq = ++refreshSeq;
+        let resp = null;
+        try {
+            resp = await chrome.runtime.sendMessage({ type: 'GET_CURRENT_CARD' });
+        } catch (_) {}
+        if (seq !== refreshSeq) return;               // superseded
+        if (!resp) {
+            // Worker asleep/restarting. Keep whatever is on screen and ask
+            // again — a status message only when the card area is empty.
+            if (!sandboxFrame) setStatus('Reconnecting…');
+            scheduleRetry();
+            return;
+        }
+
+        const { card, lockdown } = resp;
+        applyLockdownUi(lockdown);
+
+        if (!card) {
+            // Mid-advance (rated, next not fetched yet) or a session still
+            // warming up. The old card stays visible; only a genuinely empty
+            // card area gets a status line. Re-pull until the card arrives —
+            // this is what un-sticks a lost SHOW_CARD poke.
+            if (!sandboxFrame) setStatus(mode === 'lockdown' ? 'Fetching card…' : 'Waiting…');
+            if (mode === 'lockdown' || awaitingNext) scheduleRetry();
+            return;
+        }
+        if (!awaitingNext && currentCard && card.cardId === currentCard.cardId) {
             currentCard = card;                        // refreshed data, keep side
             return;
         }
+        // After an answer, even the SAME cardId is a fresh serving (Again on
+        // the last learning card) and renders from the question side.
         currentCard = card;
         typedAnswer = '';
-        try {
-            ({ oneByOneCloze = false } =
-                await chrome.storage.local.get('oneByOneCloze'));
-        } catch (_) { oneByOneCloze = false; }
-        $('deck-name').textContent = card.deckName || '';
+        awaitingNext = false;
+        // In Focus the label stays "Focus Mode" (applyLockdownUi owns it);
+        // outside it, the deck name.
+        if (!lockdown?.active) deckNameEl.textContent = card.deckName || '';
+        renderTagStrip(card.tags);
         renderSide('question');
     }
 
@@ -215,12 +357,129 @@
         const btn = e.target.closest('.ease');
         if (btn) answer(parseInt(btn.dataset.ease, 10));
     });
-    undoBtn.addEventListener('click', () => chrome.runtime.sendMessage({ type: 'UNDO_ANSWER' }));
-    audioBtn.addEventListener('click', () => {
-        if (replayFiles.length) {
-            chrome.runtime.sendMessage({ type: 'PLAY_AUDIO_LIST', filenames: replayFiles });
-        }
+    undoBtn.addEventListener('click', () => {
+        moreMenu.hidden = true;
+        chrome.runtime.sendMessage({ type: 'UNDO_ANSWER' });
     });
+    editBtn.addEventListener('click', () => openFieldEditor());
+
+    // ---- "More" menu (model in shared/card-menu.js, actions in the worker) ----
+    const CM = globalThis.CardMenu;
+    let toastTimer = null;
+
+    function toast(text, ok = true) {
+        if (!text) return;
+        toastEl.textContent = text;
+        toastEl.classList.toggle('bad', !ok);
+        toastEl.hidden = false;
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => { toastEl.hidden = true; }, 2600);
+    }
+
+    // Audio rows only make sense while this side actually has audio.
+    function syncAudioItems() {
+        moreItems.querySelectorAll('[data-audio="1"]').forEach(el => {
+            el.hidden = replayFiles.length === 0;
+        });
+    }
+
+    function buildMoreMenu() {
+        const SECTIONS = [['card', 'Card'], ['note', 'Note'], ['audio', 'Audio']];
+        moreItems.innerHTML = '';
+        SECTIONS.forEach(([section, title], i) => {
+            if (i > 0) moreItems.appendChild(Object.assign(document.createElement('div'), { className: 'more-sep' }));
+            moreItems.appendChild(Object.assign(document.createElement('div'), {
+                className: 'more-head', textContent: title,
+            }));
+            CM.ITEMS.filter(it => it.section === section).forEach(item => {
+                if (item.kind === 'flags') {
+                    const row = document.createElement('div');
+                    row.className = 'flag-row';
+                    CM.FLAGS.forEach(f => {
+                        const dot = document.createElement('button');
+                        dot.className = 'flag-dot';
+                        dot.style.background = f.color;
+                        dot.title = f.n === 0 ? 'Clear flag' : `Flag: ${f.name}`;
+                        if (f.n === 0) dot.textContent = '✕';
+                        dot.addEventListener('click', () => runCardAction('flag', { value: f.n }));
+                        row.appendChild(dot);
+                    });
+                    moreItems.appendChild(Object.assign(document.createElement('div'), {
+                        className: 'more-head', textContent: item.label,
+                    }));
+                    moreItems.appendChild(row);
+                    return;
+                }
+                const btn = document.createElement('button');
+                if (item.danger) btn.className = 'danger';
+                if (item.audio) btn.dataset.audio = '1';
+                btn.innerHTML = '';
+                btn.appendChild(document.createTextNode(item.label));
+                if (item.kbd) {
+                    const k = document.createElement('span');
+                    k.className = 'mkbd';
+                    k.textContent = item.kbd;
+                    btn.appendChild(k);
+                }
+                btn.addEventListener('click', () => runCardAction(item.id));
+                moreItems.appendChild(btn);
+            });
+        });
+        syncAudioItems();
+    }
+
+    async function runCardAction(id, { value } = {}) {
+        moreMenu.hidden = true;
+        if (!currentCard) return;
+        if (CM.CONFIRM[id] && !confirm(CM.CONFIRM[id])) return;
+        let v = value;
+        if (CM.PROMPT[id]) {
+            v = prompt(CM.PROMPT[id].text, CM.PROMPT[id].def);
+            if (v === null) return;
+        }
+        let resp = null;
+        try {
+            resp = await chrome.runtime.sendMessage({
+                type: 'CARD_ACTION',
+                action: id,
+                cardId: currentCard.cardId,
+                noteId: currentCard.noteId,
+                value: v,
+                filenames: replayFiles,
+            });
+        } catch (_) {
+            toast('Extension is reloading — try again.', false);
+            return;
+        }
+        if (!resp) return;
+        if (id === 'cardInfo' && resp.ok) showCardInfo(resp.data);
+        else if (resp.message) toast(resp.message, resp.ok);
+    }
+
+    function closeCardInfo() { document.getElementById('card-info')?.remove(); }
+
+    function showCardInfo(info) {
+        closeCardInfo();
+        const panel = document.createElement('div');
+        panel.id = 'card-info';
+        const rows = CM.cardInfoRows(info)
+            .map(([k, v]) => `<tr><td></td><td></td></tr>`).join('');
+        panel.innerHTML = `<h3>Card Info</h3><table>${rows}</table><button id="ci-close">Close</button>`;
+        // Fill via textContent so nothing from the collection is parsed as HTML.
+        const cells = panel.querySelectorAll('td');
+        CM.cardInfoRows(info).forEach(([k, v], i) => {
+            cells[i * 2].textContent = k;
+            cells[i * 2 + 1].textContent = v;
+        });
+        panel.querySelector('#ci-close').addEventListener('click', closeCardInfo);
+        cardArea.appendChild(panel);
+    }
+    moreBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        moreMenu.hidden = !moreMenu.hidden;
+    });
+    moreMenu.addEventListener('click', (e) => e.stopPropagation());
+    document.addEventListener('click', () => { moreMenu.hidden = true; });
     unlockBtn.addEventListener('click', () => {
         if (confirm('Skip this Focus session?\n\nThe next session will be 2× the cards, and skipping is disabled until you complete it.')) {
             chrome.runtime.sendMessage({ type: 'EMERGENCY_UNLOCK' });
@@ -254,15 +513,15 @@
             return;
         }
         if (!currentCard || fieldEditorOpen()) return;
+        // "More" menu keys first (@ ! * I R 5 6 7) — they never collide with
+        // the review keys below (1-4 = ease, Space/Enter, N, ,).
+        const menuAction = CM.actionForKey(k);
+        if (menuAction) { runCardAction(menuAction); return; }
         if (key === ' ' || key === 'Enter') {
             if (side === 'question') showAnswer();
             else answer(3);
         } else if (['1', '2', '3', '4'].includes(key) && side === 'answer') {
             answer(parseInt(key, 10));
-        } else if (lower === 'r') {
-            if (replayFiles.length) {
-                chrome.runtime.sendMessage({ type: 'PLAY_AUDIO_LIST', filenames: replayFiles });
-            }
         } else if (lower === 'e') {
             openFieldEditor();
         } else if (lower === 'n' || key === ',') {
@@ -283,7 +542,8 @@
             ((e.ctrlKey || e.metaKey) && lower === 'z') ||
             (!e.ctrlKey && !e.metaKey &&
                 (e.key === ' ' || e.key === 'Enter' || ['1', '2', '3', '4'].includes(e.key) ||
-                 ['r', 'e', 'n'].includes(lower) || e.key === ','));
+                 ['r', 'e', 'n', 'i'].includes(lower) || e.key === ',' ||
+                 !!CM.actionForKey(e)));
         if (!handled) return;
         e.preventDefault();
         handleKey({ key: e.key, ctrlKey: e.ctrlKey, metaKey: e.metaKey, shiftKey: e.shiftKey, altKey: e.altKey });
@@ -362,6 +622,8 @@
         if (document.visibilityState === 'visible') refresh();
     });
 
+    buildMoreMenu();
+    connectShellPort();
     window.focus();
     refresh();
 })();

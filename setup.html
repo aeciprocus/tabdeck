@@ -191,7 +191,8 @@
 
     <section data-screen="apikey" hidden>
         <h1>Enter your AnkiConnect API key</h1>
-        <p>This AnkiConnect installation requires a key (its config sets <code>"apiKey"</code>). Paste the same value here.</p>
+        <p>AnkiConnect rejected the key this extension is sending — the two have to match exactly.</p>
+        <p class="small muted">Find it in Anki: <b>Tools → Add-ons → AnkiConnect → Config</b> — the <code>"apiKey"</code> value. If it says <code>null</code>, no key is needed: leave this box <b>empty</b> and hit Save.</p>
         <input type="password" id="apikey-input" placeholder="API key" autocomplete="off">
         <p class="error" id="apikey-error" hidden>That key didn't work — it must exactly match the <code>"apiKey"</code> value in AnkiConnect's config.</p>
         <button id="apikey-save" class="btn btn-primary">Save and test</button>

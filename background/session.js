@@ -5,7 +5,7 @@
 // dailyStats, settings).
 import { MSG } from '../shared/messages.js';
 import {
-    forceDeckReview, getCurrentCardAfterReview, fetchNoteMeta,
+    getOrStartReview, fetchNoteMeta,
     answerViaGui, undoViaGui, syncCollection, deckHasAnythingDue,
 } from './anki/mirror.js';
 import { processCardMedia } from './anki/media.js';
@@ -17,10 +17,20 @@ import {
 import { engageLockdownSession, removeLockdownOverlay } from './modes/lockdown.js';
 import { grantBlacklistUnlock } from './modes/blacklist.js';
 import { isScheduleStopBlocked, evaluateSchedule } from './modes/schedule.js';
+import { activeFocusSettings } from './modes/focus-settings.js';
 import { getSession, updateSession } from './session-state.js';
+import { isDisclosureAccepted } from './disclosure.js';
+import { urlMatchesAnyPattern } from '../shared/url-match.js';
 
 // *** Global Fetch Lock ***
 let isFetching = false;
+
+// The card most recently rated, kept briefly so ANY fetch that races the
+// advance — a card-follows-you tab switch, an alarm poll — excludes it like
+// answerCard's own fetch does, instead of re-serving the card the user just
+// rated. Cleared by undo, the one flow that legitimately returns to it.
+let recentAnswer = null; // { cardId, at }
+const RECENT_ANSWER_WINDOW_MS = 2000;
 
 // --- Queue Management (Simplified for Mirror Mode) ---
 export async function saveQueue(queue) {
@@ -28,12 +38,24 @@ export async function saveQueue(queue) {
 }
 
 // --- MIRROR MODE SCHEDULER ---
-export async function fetchAndShowCard() {
+// `justAnsweredCardId` lets the guiCurrentCard poll tell "Anki hasn't advanced
+// yet" apart from "here is the next card", which is what allows it to poll
+// immediately instead of pre-sleeping. Only answerCard passes it — every other
+// caller (session start, undo, re-render after an edit) legitimately wants
+// whatever card the reviewer is on, including the current one.
+export async function fetchAndShowCard(justAnsweredCardId = null) {
     if (isFetching) return;
 
     try {
         isFetching = true;
         console.log("SESSION: Mirror Scheduler Fetch called.");
+
+        // Callers that don't know an answer just happened (tab switches,
+        // alarms) still must not re-serve the just-rated card.
+        if (justAnsweredCardId === null && recentAnswer &&
+            Date.now() - recentAnswer.at < RECENT_ANSWER_WINDOW_MS) {
+            justAnsweredCardId = recentAnswer.cardId;
+        }
 
         const [{ selectedDeck }, session] = await Promise.all([
             chrome.storage.local.get('selectedDeck'), getSession(),
@@ -74,16 +96,11 @@ export async function fetchAndShowCard() {
             }
         }
 
-        // 1. FORCE ANKI INTO REVIEW MODE
-        const reviewStarted = await forceDeckReview(selectedDeck);
-        if (!reviewStarted) {
-             console.warn("Could not switch Anki to review mode. Is the deck empty?");
-             return;
-        }
-
-        // 2. ASK ANKI: "WHAT ARE YOU LOOKING AT?" (polls until the reviewer
-        // has actually rendered a card — see getCurrentCardAfterReview).
-        const currentCard = await getCurrentCardAfterReview();
+        // 1+2. ASK ANKI "WHAT ARE YOU LOOKING AT?", forcing review mode only if
+        // it isn't already showing a card. Never force it unconditionally: the
+        // guiDeckReview state change tears the reviewer down and crashes Anki
+        // when a just-issued answer op is still in flight (see mirror.js).
+        const currentCard = await getOrStartReview(selectedDeck, justAnsweredCardId);
 
         if (!currentCard) {
             console.log("SESSION: No card returned (Deck finished?)");
@@ -91,13 +108,16 @@ export async function fetchAndShowCard() {
             return;
         }
 
-        // 3a. Note tags + id (best-effort; card renders without them on failure).
-        const { noteId, tags } = await fetchNoteMeta(currentCard.cardId);
+        // 3a. Note tags + id (best-effort; card renders without them on
+        // failure). Kicked off here but NOT awaited yet: it's a two-hop chain
+        // (cardsToNotes → notesInfo) that shares nothing with media retrieval,
+        // so the two run concurrently below instead of back to back.
+        const metaPromise = fetchNoteMeta(currentCard.cardId);
 
         // 3. TRANSFORM FOR THE EXTENSION
         const cardObject = {
             cardId: currentCard.cardId,
-            noteId,
+            noteId: null,
             question: currentCard.question,
             answer: currentCard.answer,
             css: currentCard.css || "",
@@ -110,16 +130,23 @@ export async function fetchAndShowCard() {
             // filenames ([sound:] only survives in fields), type-in answers,
             // and the in-session field editor.
             fields: currentCard.fields || {},
-            tags,
+            tags: [],
             // Flag to tell content script this is raw HTML from GUI
             isGuiCard: true
         };
 
-        // 4. PROCESS MEDIA
-        const processedCard = await processCardMedia(cardObject);
+        // 4. PROCESS MEDIA (concurrently with the note-meta chain above).
+        // processCardMedia mutates and returns cardObject, so the queue below
+        // still sees one fully-populated card.
+        const [{ noteId, tags }] = await Promise.all([
+            metaPromise,
+            processCardMedia(cardObject),
+        ]);
+        cardObject.noteId = noteId;
+        cardObject.tags = tags;
 
         // 5. SAVE & SHOW
-        await saveQueue([processedCard]);
+        await saveQueue([cardObject]);
         await displayCurrentCard();
 
     } catch (error) {
@@ -155,8 +182,48 @@ async function recordDailyReview() {
 }
 
 // --- ANSWER LOGIC (ROBUST VERSION) ---
-export async function answerCard(ease) {
+// One answer at a time. The message router runs handlers concurrently, so a
+// duplicate ANSWER_CARD (double-click on an ease button, a shell racing a
+// re-render) would otherwise run a second guiAnswerCard against the NEXT,
+// not-yet-seen card and blind-rate it. The lock spans the whole advance
+// (rate → queue swap → next fetch); duplicates inside it are dropped — safe,
+// because a legitimate next answer can only follow the next card's render,
+// which only happens after the lock is released.
+let isAnswering = false;
+
+export async function answerCard(ease, expectedCardId = null) {
+    if (isAnswering) {
+        console.log('SESSION: Duplicate answer ignored — an answer is already in flight.');
+        return;
+    }
+    isAnswering = true;
+    try {
+        await doAnswerCard(ease, expectedCardId);
+    } finally {
+        isAnswering = false;
+    }
+}
+
+async function doAnswerCard(ease, expectedCardId) {
     console.log(`SESSION: Attempting to answer card with ease ${ease}`);
+
+    // Captured before answering so the next fetch can recognise a reviewer that
+    // hasn't advanced yet (see fetchAndShowCard).
+    const { cardQueue } = await chrome.storage.local.get('cardQueue');
+    const answeredCardId = cardQueue?.[0]?.cardId ?? null;
+
+    // A rating belongs to the card the user was looking at. With no current
+    // card (mid-advance stray) — or a different one than the shell had on
+    // screen (stale duplicate) — answering would rate whatever Anki's
+    // reviewer happens to show now. Drop it.
+    if (answeredCardId === null) {
+        console.warn('SESSION: Answer dropped — no current card.');
+        return;
+    }
+    if (expectedCardId != null && expectedCardId !== answeredCardId) {
+        console.warn(`SESSION: Answer dropped — meant for card ${expectedCardId}, current is ${answeredCardId}.`);
+        return;
+    }
 
     const answered = await answerViaGui(ease);
     if (!answered) {
@@ -167,6 +234,15 @@ export async function answerCard(ease) {
     }
 
     console.log("SESSION: Card answered successfully.");
+    recentAnswer = { cardId: answeredCardId, at: Date.now() };
+
+    // The rated card must never be servable again: empty the queue BEFORE the
+    // progress broadcast below. The v2 shell re-pulls GET_CURRENT_CARD on
+    // every poke, and with the rated card still at queue[0] it re-rendered it
+    // (its own currentCard is already cleared on answer) until the real next
+    // card landed — "the same card shows up twice". fetchAndShowCard
+    // repopulates the queue with the actual next card.
+    await saveQueue([]);
 
     // Advancing to the next card cuts off any audio still playing from the
     // one just answered (mirrors Anki's own reviewer).
@@ -204,9 +280,10 @@ export async function answerCard(ease) {
             // would be left running with no pending session and no way to recover
             // until the schedule block ended. Creating the alarm first closes that
             // window (evaluateSchedule's self-heal is the backstop if it slips).
-            const s = await chrome.storage.local.get(['lockdownTimerMinutes', 'lockdownTimerSeconds']);
-            const sec = (parseInt(s.lockdownTimerMinutes || 5) * 60) + parseInt(s.lockdownTimerSeconds || 0);
-            console.log(`SESSION: Lockdown Quota Met. Starting break timer for ${sec} seconds.`);
+            const focus = await activeFocusSettings();
+            const sec = focus.breakSeconds;
+            console.log(`SESSION: Lockdown Quota Met. Starting break timer for ${sec} seconds` +
+                (focus.fromProfile ? ` (profile "${focus.profileName}").` : '.'));
             chrome.alarms.create(lockdownAlarmName, { delayInMinutes: sec / 60 });
 
             // Lockdown cleared — push the reviews back to AnkiWeb.
@@ -232,11 +309,14 @@ export async function answerCard(ease) {
     // (`lockdownActive` captured above is still true here only mid-quota — the
     // quota-met case already returned.)
     if (lockdownActive) {
-        // Wait for Anki to animate the slide-out, then show the next quota card.
-        await new Promise(r => setTimeout(r, 250));
-        await fetchAndShowCard();
+        // No fixed settle delay: this used to sleep 250ms for Anki's slide-out
+        // animation before even asking for the next card. The guiCurrentCard
+        // poll now waits on the reviewer adaptively (via justAnsweredCardId),
+        // so it returns the instant Anki has advanced and still backs off when
+        // it hasn't — same protection, without the flat cost on every card.
+        await fetchAndShowCard(answeredCardId);
     } else {
-        await saveQueue([]);
+        // Queue already emptied above — just take the card off the screen.
         await broadcastMessageToAllTabs({ type: MSG.HIDE_CARD });
     }
 }
@@ -277,13 +357,36 @@ export async function displayCurrentCard() {
     // the card to a specific tab. Only fall back to the active tab when no
     // session has chosen one.
     const session = await getSession();
+
+    // During Focus, the card may only land on a tab that actually received
+    // ENABLE_LOCKDOWN. injectLockdownOverlay() skips whitelisted tabs, so a
+    // card sent to one renders as the PASSIVE floating card (isLockdownActive
+    // is still false there) — and line ~301 would then pin lockedTabId to a
+    // tab the overlay will never cover, stranding the whole session.
+    const { lockdownWhitelist = [] } = session.lockdownActive
+        ? await chrome.storage.local.get('lockdownWhitelist')
+        : {};
+    const exempt = (t) => session.lockdownActive
+        && urlMatchesAnyPattern(t?.url, lockdownWhitelist);
+
     let tab = null;
     if (session.lockedTabId) {
         try { tab = await chrome.tabs.get(session.lockedTabId); } catch (_) {}
     }
+    if (exempt(tab)) tab = null;
     if (!tab) {
         const [active] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-        tab = active;
+        tab = exempt(active) ? null : active;
+    }
+    if (!tab && session.lockdownActive) {
+        // User is sitting on an exempt site. Hand the card to a locked tab so
+        // it's waiting when they leave the whitelist; if every open tab is
+        // exempt there is nothing to gate, so show nothing at all.
+        const open = await chrome.tabs.query({
+            url: ['http://*/*', 'https://*/*'], discarded: false,
+        });
+        const locked = open.filter(t => !exempt(t) && t.status === 'complete');
+        tab = locked.find(t => t.active) || locked[0] || null;
     }
     if (!tab || !tab.id || tab.status !== 'complete' || !(tab.url?.startsWith('http'))) return;
 
@@ -298,7 +401,13 @@ export async function displayCurrentCard() {
     if (session.lockdownActive) await updateSession({ lockedTabId: tab.id });
 
     const card = currentQueue[0];
-    await sendMessage(tab.id, { type: MSG.SHOW_CARD, card: card, queueSize: 1 });
+    // `lockdown` tells the v2 content shell which chrome to mount — it can't
+    // infer a Focus session on its own when v2 takes over mid-session
+    // (renderer switch, late injection).
+    await sendMessage(tab.id, {
+        type: MSG.SHOW_CARD, card: card, queueSize: 1,
+        lockdown: session.lockdownActive === true,
+    });
 }
 
 // "Card follows you" (Focus mode): the card lives on whichever locked tab the
@@ -341,6 +450,13 @@ export async function startReviewTimer() {
 
     if (!s.selectedDeck) {
         console.warn("SESSION: Cannot auto-start; no deck selected.");
+        return;
+    }
+
+    // Consent gate: Focus can't start before the disclosure was accepted
+    // (covers manual START_TIMER, always-on autostart, and auto-resume).
+    if (s.lockdownEnabled && !(await isDisclosureAccepted())) {
+        console.warn('SESSION: Focus start blocked — disclosure not accepted yet (disclosure.html).');
         return;
     }
 
@@ -391,6 +507,10 @@ export async function undoLastAnswer() {
 
     const undone = await undoViaGui(beforeId);
     if (!undone) return;
+
+    // Undo legitimately brings the just-rated card back — the re-fetch below
+    // must not treat it as stale and sit out the grace poll.
+    recentAnswer = null;
 
     // Undoing "un-answers" a card, so give the quota point back — otherwise
     // the user pays one extra card for every undo.

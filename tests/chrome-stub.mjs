@@ -16,18 +16,35 @@ function fakeEvent() {
 
 export function installChromeStub() {
     const store = {};
+    const sessionStore = {};
     // Instrumentation counters the tests assert on.
-    const calls = { storageSet: 0, alarmsCreated: [] };
+    const calls = { storageSet: 0, alarmsCreated: [], alarmsCleared: [], badge: [] };
     const chrome = {
         runtime: {
             onStartup: fakeEvent(),
             onInstalled: fakeEvent(),
             onMessage: fakeEvent(),
+            onConnect: fakeEvent(),
             getContexts: async () => [],
             sendMessage: () => {},
             getURL: (p) => `chrome-extension://test/${p}`,
+            getManifest: () => ({ version: '2.5' }),
+        },
+        commands: {
+            onCommand: fakeEvent(),
         },
         storage: {
+            onChanged: fakeEvent(),
+            session: {
+                get: async (keys) => {
+                    if (typeof keys === 'string') keys = [keys];
+                    return Object.fromEntries(keys.filter(k => k in sessionStore).map(k => [k, sessionStore[k]]));
+                },
+                set: async (obj) => { Object.assign(sessionStore, obj); },
+                remove: async (key) => {
+                    for (const k of (Array.isArray(key) ? key : [key])) delete sessionStore[k];
+                },
+            },
             local: {
                 get: async (keys) => {
                     if (typeof keys === 'string') keys = [keys];
@@ -40,13 +57,22 @@ export function installChromeStub() {
                     calls.storageSet++;
                     Object.assign(store, obj);
                 },
+                remove: async (key) => {
+                    for (const k of (Array.isArray(key) ? key : [key])) delete store[k];
+                },
             },
         },
         alarms: {
             onAlarm: fakeEvent(),
             create: (name, info) => { calls.alarmsCreated.push({ name, info }); },
-            clear: async () => true,
+            clear: async (name) => { calls.alarmsCleared.push(name); return true; },
             get: async () => undefined,
+            getAll: async () => calls.alarmsCreated.map(a => ({ name: a.name })),
+        },
+        action: {
+            setBadgeText: async (v) => { calls.badge.push(['text', v.text]); },
+            setBadgeBackgroundColor: async (v) => { calls.badge.push(['color', v.color]); },
+            setTitle: async (v) => { calls.badge.push(['title', v.title]); },
         },
         tabs: {
             onUpdated: fakeEvent(),
@@ -68,5 +94,5 @@ export function installChromeStub() {
         },
     };
     globalThis.chrome = chrome;
-    return { chrome, store, calls };
+    return { chrome, store, sessionStore, calls };
 }

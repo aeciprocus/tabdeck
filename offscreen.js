@@ -44,5 +44,19 @@ chrome.runtime.onMessage.addListener((request) => {
     playNext();
   } else if (request.type === 'STOP_AUDIO') {
     stopPlayback();
+  } else if (request.type === 'PAUSE_AUDIO') {
+    // Toggle, like Anki's "Pause Audio" (key 5). No-op with nothing loaded.
+    if (!current) return;
+    try {
+      if (current.paused) current.play().catch(() => {});
+      else current.pause();
+    } catch (_) {}
+  } else if (request.type === 'SEEK_AUDIO') {
+    // Anki's Audio −5s / +5s (keys 6 / 7).
+    if (!current) return;
+    try {
+      const dur = Number.isFinite(current.duration) ? current.duration : Infinity;
+      current.currentTime = Math.max(0, Math.min(dur, current.currentTime + (request.delta || 0)));
+    } catch (_) {}
   }
 });

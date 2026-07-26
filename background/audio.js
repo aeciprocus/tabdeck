@@ -41,9 +41,22 @@ export async function stopOffscreenAudio() {
     if (contexts.length > 0) chrome.runtime.sendMessage({ type: MSG.STOP_AUDIO });
 }
 
+// Transport controls for the More menu (Anki keys 5 / 6 / 7). Like stop,
+// these never create an offscreen document — with nothing playing there is
+// nothing to pause or seek.
+export async function controlOffscreenAudio(type, delta) {
+    const contexts = await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] });
+    if (contexts.length === 0) return false;
+    chrome.runtime.sendMessage({ type, ...(delta === undefined ? {} : { delta }) });
+    return true;
+}
+
 // Session-complete chime. Bundled, license-free (see docs/ARCHITECTURE.md §8 —
 // no remote assets).
 export async function playChime() {
+    // Settings → "Play a chime when a session completes" (default on).
+    const { completionChime } = await chrome.storage.local.get('completionChime');
+    if (completionChime === false) return;
     await getOrCreateOffscreenDocument();
     chrome.runtime.sendMessage({ type: MSG.PLAY_AUDIO, src: chrome.runtime.getURL('assets/chime.wav') });
 }

@@ -56,7 +56,10 @@ export async function processCardMedia(card) {
 
     // 2. Fetch Base64 for EVERY image found, going through the in-memory cache first.
     // guiCurrentCard returns filenames like "paste-123.jpg", NOT full paths.
-    for (const filename of pictureFiles) {
+    // Fetched concurrently: these are independent round-trips, and an Image
+    // Occlusion card carrying several of them paid the full latency of each in
+    // series before the card could render.
+    await Promise.all([...pictureFiles].map(async (filename) => {
         const cleanName = decodeURIComponent(filename).split('/').pop();
 
         let dataUrl = mediaCache.get(cleanName);
@@ -76,7 +79,7 @@ export async function processCardMedia(card) {
             card.imageDataUrls[filename] = dataUrl;
             card.imageDataUrls[cleanName] = dataUrl;
         }
-    }
+    }));
 
     return card;
 }

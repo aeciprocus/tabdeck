@@ -43,9 +43,9 @@
         };
     }
 
-    async function rawRequest(bodyObj, timeoutMs) {
+    async function rawRequest(bodyObj, timeoutMs, { omitKey = false } = {}) {
         const { url, key } = await getConfig();
-        if (key !== null) bodyObj.key = key;            // top-level field, per AnkiConnect API
+        if (!omitKey && key !== null) bodyObj.key = key; // top-level field, per AnkiConnect API
         const ctl = new AbortController();
         const timer = setTimeout(() => ctl.abort(), timeoutMs);
         let response;
@@ -105,29 +105,47 @@
         }
     }
 
-    // Two-probe classifier (version → deckNames). In-flight calls are deduped.
+    // The two-probe classifier body (version → deckNames).
+    async function runProbes() {
+        try {
+            const v = await invoke('version', {}, { timeoutMs: 2500 });
+            const old = (typeof v === 'number' && v < 6);
+            try {
+                const decks = await invoke('deckNames', {}, { timeoutMs: 5000 });
+                return Array.isArray(decks)
+                    ? { state: old ? States.OLD_ANKICONNECT : States.CONNECTED, ankiConnectVersion: v }
+                    : { state: States.FOREIGN_SERVICE };
+            } catch (e2) {
+                if (e2.kind === 'api-error' && /collection is not available/i.test(e2.apiError)) {
+                    return { state: States.PROFILE_NOT_OPEN, ankiConnectVersion: v };
+                }
+                return { state: classifyError(e2) ?? States.FOREIGN_SERVICE, ankiConnectVersion: v };
+            }
+        } catch (e1) {
+            return { state: classifyError(e1) ?? States.FOREIGN_SERVICE };
+        }
+    }
+
+    // Diagnose (in-flight-deduped). Includes the stale-key self-heal: sending
+    // a stored key to a server whose apiKey is null FAILS (AnkiConnect
+    // requires key == apiKey exactly), which happens when the user unsets
+    // AnkiConnect's key after testing — every request then looks like
+    // APIKEY_REQUIRED for no visible reason. If a keyless retry succeeds, the
+    // stored key is stale: drop it and re-run.
     let inflight = null;
     async function diagnose({ persist = true } = {}) {
         if (inflight) return inflight;
         inflight = (async () => {
-            let out;
-            try {
-                const v = await invoke('version', {}, { timeoutMs: 2500 });
-                const old = (typeof v === 'number' && v < 6);
-                try {
-                    const decks = await invoke('deckNames', {}, { timeoutMs: 5000 });
-                    out = Array.isArray(decks)
-                        ? { state: old ? States.OLD_ANKICONNECT : States.CONNECTED, ankiConnectVersion: v }
-                        : { state: States.FOREIGN_SERVICE };
-                } catch (e2) {
-                    if (e2.kind === 'api-error' && /collection is not available/i.test(e2.apiError)) {
-                        out = { state: States.PROFILE_NOT_OPEN, ankiConnectVersion: v };
-                    } else {
-                        out = { state: classifyError(e2) ?? States.FOREIGN_SERVICE, ankiConnectVersion: v };
-                    }
+            let out = await runProbes();
+            if (out.state === States.APIKEY_REQUIRED) {
+                const { key } = await getConfig();
+                if (key !== null) {
+                    try {
+                        await rawRequest({ action: 'version', version: 6 }, 2500, { omitKey: true });
+                        await chrome.storage.local.remove('ankiApiKey');
+                        out = await runProbes();
+                    } catch (_) { /* server genuinely wants a key; keep the state */ }
                 }
-            } catch (e1) {
-                out = { state: classifyError(e1) ?? States.FOREIGN_SERVICE };
             }
             out.checkedAt = Date.now();
             if (persist) await persistState(out);

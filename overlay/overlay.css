@@ -1,19 +1,39 @@
 /* Overlay shell chrome. Two layouts, driven by <body class="lockdown|passive">:
    lockdown fills the viewport (content.js sizes the iframe fullscreen);
-   passive is a compact corner card. */
+   passive is a compact corner card.
+
+   DESIGN PARITY: this chrome intentionally matches the CLASSIC renderer
+   (buildInternalCSS + buildContainerHTML in content.js) — same palette, same
+   Focus header, same bottom bar — so switching Card display never moves or
+   restyles the furniture. If you touch the look here, check it against the
+   classic CSS first. Dark mode follows the same `darkMode` storage setting
+   classic uses (overlay.js toggles body.dark), NOT prefers-color-scheme. */
 :root {
-  --bg: #ffffff;
-  --fg: #1c1c1e;
+  /* Classic light theme ("Notion colors" in content.js). */
+  --bg: #f9f9f9;             /* card background */
+  --fg: #212121;             /* main text */
   --muted: #6e6e73;
-  --line: #e3e3e6;
+  --line: #e0e0e0;           /* controlsBorder */
+  --controls-bg: #f5f5f5;    /* bottom bar background */
+  --btn-bg: #ffffff;
+  --btn-text: #333333;
+  --btn-border: #dddddd;
+  --card-border: #cccccc;
+  --card-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
   --accent: #4a90d9;
-  --danger: #d9534f;
+  --danger: #d44c47;
 }
 body.dark {
-  --bg: #232325;
-  --fg: #e7e7ea;
+  --bg: #252525;
+  --fg: #d4d4d4;
   --muted: #9a9aa0;
-  --line: #3a3a3d;
+  --line: #3f3f3f;
+  --controls-bg: #2f2f2f;
+  --btn-bg: #3f3f3f;
+  --btn-text: #e0e0e0;
+  --btn-border: #505050;
+  --card-border: #2f2f2f;
+  --card-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
 }
 
 * { box-sizing: border-box; }
@@ -30,20 +50,35 @@ html, body {
   height: 100%;
   background: var(--bg);
   overflow: hidden;
+  border-radius: 12px;
+  position: relative;   /* containing block for #progress-bar */
 }
+/* Focus/lockdown: this is the whole screen for the duration of the session, so
+   give the card the room — classic's 94vw × 92vh, capped at 1040px wide. */
 body.lockdown #shell {
-  max-width: 860px;
-  width: min(92vw, 860px);
-  height: min(88vh, 900px);
+  width: min(94vw, 1040px);
+  height: 92vh;
   margin: auto;
-  border-radius: 14px;
-  box-shadow: 0 18px 60px rgba(0,0,0,.45);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
 }
 body.lockdown { display: flex; }
 body.passive #shell {
-  border-radius: 12px;
-  border: 1px solid var(--line);
-  box-shadow: 0 8px 28px rgba(0,0,0,.25);
+  border: 1px solid var(--card-border);
+  box-shadow: var(--card-shadow);
+}
+
+/* Focus progress bar — the classic renderer's .lockdown-progress-container,
+   same fixed colors in both themes. */
+#progress-bar {
+  position: absolute; top: 0; left: 0; right: 0;
+  height: 4px; background: #f0f0f0; z-index: 20;
+}
+#progress-bar[hidden] { display: none; }
+#progress-fill {
+  height: 100%; width: 0%;
+  background: #2e2e2e;
+  transition: width 0.4s ease;
+  box-shadow: 0 0 10px rgba(0, 0, 0, 0.1);
 }
 
 #bar {
@@ -60,20 +95,97 @@ body.passive #shell {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   max-width: 40%;
 }
-#progress-text { font-variant-numeric: tabular-nums; color: var(--fg); }
-#bar-actions { margin-left: auto; display: flex; gap: 6px; }
+#bar-actions { margin-left: auto; display: flex; gap: 8px; align-items: center; }
 
-.chip {
-  font-size: 12px;
-  padding: 3px 9px;
-  border-radius: 999px;
-  border: 1px solid var(--line);
-  background: transparent;
-  color: var(--fg);
-  cursor: pointer;
+/* Focus header = classic .lockdown-header: open (no rule under it), red-dot
+   small-caps label, white pause button, quiet unlock that turns red, and the
+   cards-remaining counter in a gray box. These colors are constants in the
+   classic renderer (both themes), so they are constants here too. */
+body.lockdown #bar {
+  border-bottom: none;
+  padding: 18px 20px 0;
+  margin-bottom: 5px;
 }
-.chip:hover { border-color: var(--accent); color: var(--accent); }
-.chip.danger:hover { border-color: var(--danger); color: var(--danger); }
+body.lockdown #deck-name {
+  font-size: 10px; font-weight: 700; letter-spacing: 1.2px;
+  text-transform: uppercase; color: #9b9a97; max-width: 60%;
+  display: flex; align-items: center; gap: 6px;
+}
+body.lockdown #deck-name::before {
+  content: ''; display: block;
+  width: 6px; height: 6px;
+  background: #d44c47; border-radius: 50%;
+}
+#btn-pause {
+  font-size: 11px; font-weight: 600;
+  padding: 4px 10px;
+  border: 1px solid #d0d0d0;
+  border-radius: 4px;
+  background: #ffffff; color: #37352f;
+  cursor: pointer;
+  transition: opacity 0.15s ease;
+}
+#btn-pause:hover:not(:disabled) { background: #f1f1ef; }
+#btn-pause:disabled { opacity: 0.4; cursor: not-allowed; }
+#btn-unlock {
+  font-size: 11px; font-weight: 600;
+  padding: 4px 10px;
+  border: 1px solid #d0d0d0;
+  border-radius: 4px;
+  background: transparent; color: #9b9a97;
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+#btn-unlock:hover { color: #d44c47; border-color: #d44c47; }
+#progress {
+  font-size: 11px; font-weight: 600; color: #37352f;
+  background: #f1f1ef; padding: 4px 8px; border-radius: 4px;
+  white-space: nowrap;
+}
+
+/* Tag strip — fixed single row, horizontally scrollable, leaf labels only.
+   Mirrors .anki-tag-strip / .anki-tag-chip in the classic renderer. */
+#tag-strip {
+  flex: 0 0 auto;
+  display: flex; gap: 6px; align-items: center;
+  padding: 4px 12px;
+  height: 28px;
+  box-sizing: border-box;
+  background: var(--controls-bg);
+  border-top: 1px solid var(--line);
+  overflow-x: auto; overflow-y: hidden;
+  white-space: nowrap;
+  scrollbar-width: thin;
+}
+#tag-strip[hidden] { display: none; }
+#tag-strip::-webkit-scrollbar { height: 4px; }
+#tag-strip::-webkit-scrollbar-thumb { background: var(--line); border-radius: 2px; }
+.tag-chip {
+  flex-shrink: 0;
+  font-size: 11px; font-weight: 500; line-height: 1.4;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.05);
+  color: var(--fg);
+  opacity: 0.85;
+  max-width: 22ch;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  cursor: default;
+}
+body.dark .tag-chip { background: rgba(255, 255, 255, 0.06); }
+
+/* Edit / More chips, classic .anki-chip. */
+.chip {
+  padding: 7px 12px;
+  font-size: 12px;
+  font-weight: 500;
+  border-radius: 6px;
+  border: 1px solid var(--btn-border);
+  background: var(--btn-bg);
+  color: var(--btn-text);
+  cursor: pointer;
+  white-space: nowrap;
+}
 .chip:disabled { opacity: .45; cursor: default; }
 
 #card-area {
@@ -100,52 +212,136 @@ body.passive #shell {
   padding: 20px;
 }
 
+/* Bottom bar = classic .anki-card-controls: Edit bottom-left, controls
+   centered, More bottom-right; ease buttons wrap centered when narrow. */
 #controls {
   flex: 0 0 auto;
-  padding: 10px 12px 12px;
+  padding: 12px 14px;
+  background: var(--controls-bg);
   border-top: 1px solid var(--line);
   display: flex;
-  flex-direction: column;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 10px;
+}
+#controls[hidden] { display: none; }
+/* align-items:center is load-bearing: without it this column's default
+   'stretch' blows Show Answer out to the full bar width and left-packs the
+   ease row inside a full-width flex line (same note as classic). */
+#controls-center {
+  flex: 1; min-width: 0;
+  display: flex; flex-direction: column; align-items: center; gap: 8px;
+}
+#more-wrap { position: relative; }
+/* Taller than the shell it lives in (#shell is overflow:hidden), so it has to
+   be its own scroll container — otherwise the wheel chains out to the shell
+   instead of moving the menu. The min() keeps it inside the shell in both
+   modes: 92vh-tall lockdown, and passive where the frame ~= the card. */
+#more-menu {
+  position: absolute; right: 0; bottom: calc(100% + 8px);
+  background: var(--bg); border: 1px solid var(--line); border-radius: 10px;
+  box-shadow: 0 10px 32px rgba(0,0,0,.32);
+  padding: 6px; min-width: 210px; z-index: 30;
+  display: flex; flex-direction: column; gap: 2px;
+  max-height: min(60vh, calc(100vh - 130px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+#more-menu[hidden] { display: none; }
+#more-menu button {
+  all: unset; box-sizing: border-box; width: 100%; cursor: pointer;
+  padding: 8px 10px; border-radius: 6px; font-size: 13px; color: var(--fg);
+  display: flex; justify-content: space-between; align-items: center; gap: 18px;
+}
+#more-menu button:hover { background: rgba(128,128,128,.16); }
+#more-menu button[hidden] { display: none; }
+#more-menu .mkbd { font-size: 11px; opacity: 0.55; }
+#more-menu .danger { color: var(--danger); }
+.more-sep { height: 1px; background: var(--line); margin: 5px 2px; }
+.more-head {
+  font-size: 10px; text-transform: uppercase; letter-spacing: .6px;
+  color: var(--muted); padding: 6px 10px 2px;
+}
+.flag-row { display: flex; gap: 5px; padding: 4px 10px 6px; }
+/* Must out-specify `#more-menu button` (an ID rule) or the swatches inherit
+   its full-width padding and render as pills instead of dots. */
+#more-menu .flag-dot {
+  flex: 0 0 auto;
+  width: 17px; height: 17px; min-width: 17px; border-radius: 50%;
+  border: 1px solid var(--line); cursor: pointer; padding: 0;
+  background: transparent;
+  font-size: 9px; line-height: 15px; text-align: center;
+  color: var(--muted);
+  display: block;
+}
+
+/* Transient result line for More-menu actions (classic .anki-toast colors:
+   inverted card, red when bad). */
+#toast {
+  position: fixed; left: 50%; bottom: 84px; transform: translateX(-50%);
+  background: #2e2e2e; color: #fff;
+  padding: 7px 14px; border-radius: 8px; font-size: 12.5px;
+  box-shadow: 0 8px 26px rgba(0,0,0,.3); z-index: 50; max-width: 86%;
+}
+body.dark #toast { background: #f0f0f0; color: #1c1c1c; }
+#toast[hidden] { display: none; }
+#toast.bad { background: var(--danger); color: #fff; }
+
+/* Card Info panel (same slot as the field editor). */
+#card-info {
+  position: absolute; inset: 0; z-index: 40;
+  background: var(--bg); overflow-y: auto; padding: 18px 20px 22px;
+  overscroll-behavior: contain;
+}
+#card-info h3 { margin: 0 0 10px; font-size: 15px; }
+#card-info table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+#card-info td { padding: 5px 0; border-bottom: 1px solid var(--line); }
+#card-info td:first-child { color: var(--muted); width: 42%; }
+#card-info button {
+  margin-top: 14px; padding: 7px 14px; border: 1px solid var(--btn-border);
+  border-radius: 7px; background: var(--btn-bg); color: var(--btn-text); cursor: pointer;
+}
+
+/* Show Answer + ease buttons, classic design: neutral theme buttons (no
+   accent fill), "(Space)" hint inline, colored 3px underline per ease. The
+   next-review interval is a tooltip (overlay.js), not a sublabel. */
+#btn-show-answer {
+  padding: 8px 18px;
+  font-weight: 600;
+  border: 1px solid var(--btn-border);
+  border-radius: 6px;
+  background: var(--btn-bg);
+  color: var(--btn-text);
+  cursor: pointer;
+}
+#btn-show-answer[hidden] { display: none; }
+.sa-hint { opacity: 0.5; font-weight: 400; font-size: 12px; margin-left: 5px; }
+
+#ease-row {
+  display: flex;
+  max-width: 100%;
+  flex-wrap: wrap;
+  justify-content: center;
   gap: 8px;
 }
-#row-secondary { display: flex; gap: 6px; justify-content: center; }
-
-#btn-show-answer {
-  width: 100%;
-  padding: 11px 0;
-  font-size: 15px;
-  border: 0;
-  border-radius: 9px;
-  background: var(--accent);
-  color: #fff;
-  cursor: pointer;
-}
-#btn-show-answer:hover { filter: brightness(1.06); }
-#btn-show-answer kbd {
-  font-size: 11px; opacity: .75; margin-left: 6px;
-  border: 1px solid rgba(255,255,255,.5); border-radius: 4px; padding: 0 5px;
-}
-
-#ease-row { display: flex; gap: 8px; }
+#ease-row[hidden] { display: none; }
 .ease {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  align-items: center;
-  padding: 8px 0 7px;
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  background: transparent;
-  color: var(--fg);
+  padding: 10px 20px;
+  font-weight: 600;
+  border: 1px solid var(--btn-border);
+  border-radius: 6px;
+  background: var(--btn-bg);
+  color: var(--btn-text);
   cursor: pointer;
-  font-size: 14px;
+  white-space: nowrap;
 }
-.ease-ivl { font-size: 11px; color: var(--muted); }
-.ease[data-ease="1"]:hover { border-color: #d9534f; }
-.ease[data-ease="2"]:hover { border-color: #f0ad4e; }
-.ease[data-ease="3"]:hover { border-color: #5cb85c; }
-.ease[data-ease="4"]:hover { border-color: #4a90d9; }
+/* Frozen while the rated card waits for its successor (overlay.js answer). */
+.ease:disabled { opacity: .45; cursor: default; }
+.ease[data-ease="1"] { border-bottom: 3px solid #FF5252; }
+.ease[data-ease="2"] { border-bottom: 3px solid #FFAB40; }
+.ease[data-ease="3"] { border-bottom: 3px solid #4CAF50; }
+.ease[data-ease="4"] { border-bottom: 3px solid #2196F3; }
 
 /* In-session field editor (covers the card area, above the sandbox iframe) */
 #anki-field-editor {
@@ -154,6 +350,7 @@ body.passive #shell {
   z-index: 40;
   background: var(--bg);
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .afe-inner { padding: 20px 22px 26px; }
 .afe-title { font-weight: 600; font-size: 15px; margin-bottom: 4px; }
@@ -166,16 +363,27 @@ body.passive #shell {
 .afe-field {
   width: 100%; box-sizing: border-box; resize: vertical;
   font: 13px ui-monospace, Menlo, Consolas, monospace;
-  color: var(--fg); background: transparent;
-  border: 1px solid var(--line); border-radius: 6px;
+  color: var(--fg); background: var(--btn-bg);
+  border: 1px solid var(--btn-border); border-radius: 6px;
   padding: 8px 10px;
 }
-.afe-field:focus { outline: none; border-color: var(--accent); }
+.afe-field:focus { outline: none; border-color: #2196F3; }
 .afe-actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 16px; }
 .afe-actions button {
   padding: 8px 16px; border-radius: 6px; cursor: pointer; font-weight: 600;
-  border: 1px solid var(--line); background: transparent; color: var(--fg);
+  border: 1px solid var(--btn-border); background: var(--btn-bg); color: var(--btn-text);
 }
-.afe-actions #afe-save { background: var(--accent); border-color: var(--accent); color: #fff; }
+.afe-actions #afe-save { background: #2e7d32; border-color: #2e7d32; color: #fff; }
 .afe-actions button:hover { filter: brightness(1.08); }
-#afe-status { margin-top: 10px; font-size: 12px; color: var(--muted); text-align: right; }
+#afe-status { margin-top: 10px; font-size: 12px; color: var(--fg); opacity: 0.85; text-align: right; }
+
+/* Connection-lost banner (pushed over the shell port). A lockdown session
+   must explain itself when Anki dies mid-quota instead of hanging silently. */
+#conn-banner {
+  padding: 8px 14px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  background: rgba(212, 76, 71, 0.12);
+  color: var(--danger);
+  border-bottom: 1px solid var(--line);
+}

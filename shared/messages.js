@@ -20,6 +20,13 @@ export const MSG = Object.freeze({
     CANCEL_AUTO_RESUME: 'CANCEL_AUTO_RESUME',
     UNDO_ANSWER: 'UNDO_ANSWER',
     REQUEST_LOCKDOWN_PAUSE: 'REQUEST_LOCKDOWN_PAUSE',
+    RESET_SESSION_STATE: 'RESET_SESSION_STATE',
+    // Liveness probe behind "Copy diagnostics" (shared/diagnostics.js). The
+    // report is assembled in the popup from storage, so this is the one fact it
+    // cannot learn on its own: did the worker's router answer?
+    PING: 'PING',
+    // "More" menu (shared/card-menu.js → background/anki/card-actions.js).
+    CARD_ACTION: 'CARD_ACTION',
     // Renderer v2: the overlay frame pulls card + session state itself, so
     // card data never transits a page-context script (see ARCHITECTURE §1).
     GET_CURRENT_CARD: 'GET_CURRENT_CARD',
@@ -34,4 +41,6 @@ export const MSG = Object.freeze({
 
     // background → offscreen
     PLAY_AUDIO: 'PLAY_AUDIO',
+    PAUSE_AUDIO: 'PAUSE_AUDIO',
+    SEEK_AUDIO: 'SEEK_AUDIO',
 });
