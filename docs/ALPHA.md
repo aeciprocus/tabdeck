@@ -5,15 +5,15 @@ linked from the popup) with **email** as the fallback and the reply channel.
 No GitHub issue tracker for the alpha — the audience is mostly non-developers,
 and account friction costs more reports than dedupe saves.
 
-## 1. The three ☐ values
+## 1. The three values — all filled
 
 All three live in `shared/support.js`; the popup hides each link until its value
-exists, so nothing dead ships in the meantime.
+exists, so nothing dead shipped in the meantime.
 
 | Constant | What to put there | Status |
 |---|---|---|
 | `Support.EMAIL` | The dedicated support address (not a personal inbox — it goes in a public listing and gets scraped) | `tabdeckanki@gmail.com` |
-| `Support.BUG_REPORT_URL` | The Google Form's public "send" link | ☐ |
+| `Support.BUG_REPORT_URL` | The Google Form's public "send" link | [forms.gle/v5PjSbbzqMCqbeU77](https://forms.gle/v5PjSbbzqMCqbeU77) — verified live against `docs/BUG_REPORT_FORM.md`'s spec: 6 questions, correct types/required flags, no auto-injected email field, no file-upload question, no sign-in wall |
 | `Support.PRIVACY_URL` | Hosted copy of `docs/PRIVACY.md` | [gist](https://gist.github.com/aeciprocus/57fd487724e3df8adf33a24529ae4df3) |
 
 Mirror `EMAIL` and `PRIVACY_URL` into `docs/STORE_LISTING.md` and the contact
@@ -49,7 +49,7 @@ unactionable.
 - [ ] Manual checklists in `docs/TESTING.md` that have never been run:
       onboarding, disclosure/reset/badge, shell port, orphan teardown,
       QA batches 2–3, diagnostics, answer→next-card, undo, v2 sandbox parity.
-- [ ] The three ☐ values above are filled and the links work from the popup.
+- [x] The three values above are filled; links work from the popup.
 - [ ] Fresh-install rehearsal: remove + re-add the unpacked extension, walk the
       onboarding wizard as a stranger would, with Anki closed for the first run.
 

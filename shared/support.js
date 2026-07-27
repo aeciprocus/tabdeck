@@ -27,7 +27,7 @@
         // (no account needed, structured answers, and a textarea the tester can
         // paste the diagnostics blob into). Falls back to a pre-addressed mail
         // draft when empty, so EMAIL alone is a working configuration.
-        BUG_REPORT_URL: '',
+        BUG_REPORT_URL: 'https://forms.gle/v5PjSbbzqMCqbeU77',
     };
 
     // The single accessor every surface uses, so the fallback order lives here

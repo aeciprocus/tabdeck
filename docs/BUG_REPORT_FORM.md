@@ -129,14 +129,25 @@ defeats the point.
 
 ## 6. Definition of done
 
-- [ ] All 6 questions built, in the order and wording in §3.
-- [ ] "Collect email addresses" left at **Do not collect** — email is only
-      asked via Q6, and it's optional there.
-- [ ] No file-upload question anywhere in the form.
-- [ ] "Limit to 1 response" OFF; "Edit after submit" ON.
-- [ ] Response destination is a new Sheet, with a **Status** column added.
-- [ ] Confirmation message mentions the screenshot-via-email path.
-- [ ] The **public send link** (not the edit link) is pasted into
-      `shared/support.js` → `Support.BUG_REPORT_URL`.
-- [ ] One real test submission completed from a logged-out/Incognito browser —
-      no sign-in prompt appeared at any point.
+Live at https://forms.gle/v5PjSbbzqMCqbeU77. Checked items below were verified
+by fetching the public view page and reading its embedded form data (an
+unauthenticated `curl`, same as a tester's first visit) — everything checkable
+from outside matched the spec exactly.
+
+- [x] All 6 questions built, in the order and wording in §3.
+- [x] "Collect email addresses" left at **Do not collect** — confirmed no
+      auto-injected email field; email is only asked via Q6, and it's the
+      optional one (required flags on the wire: Q1–4 required, Q5–6 not).
+- [x] No file-upload question anywhere in the form.
+- [x] Confirmation message mentions the screenshot-via-email path (matched
+      verbatim against §2's draft).
+- [x] The **public send link** is pasted into `shared/support.js` →
+      `Support.BUG_REPORT_URL`.
+- [x] No sign-in wall on an anonymous fetch of the view page.
+- [ ] "Limit to 1 response" OFF; "Edit after submit" ON — these are
+      Settings-panel toggles, not visible from the public page's data, so
+      they're on you to eyeball once in the Forms editor.
+- [ ] Response destination is a new Sheet, with a **Status** column added —
+      same reason, can't be checked from outside.
+- [ ] One real end-to-end test submission (not just loading the page) — worth
+      doing once yourself to see a row land in the Sheet.
