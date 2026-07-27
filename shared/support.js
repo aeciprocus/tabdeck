@@ -17,11 +17,11 @@
         // Public support / bug-report address. A dedicated address, not a
         // personal inbox: it goes in a public store listing and a public privacy
         // policy, where it will be scraped.
-        EMAIL: '',
+        EMAIL: 'tabdeckanki@gmail.com',
 
         // Hosted, publicly reachable copy of docs/PRIVACY.md. The Web Store
         // requires a URL, not a file — GitHub Pages or a gist both qualify.
-        PRIVACY_URL: '',
+        PRIVACY_URL: 'https://gist.github.com/aeciprocus/57fd487724e3df8adf33a24529ae4df3',
 
         // Where "Report a bug" goes — for the alpha this is the Google Form
         // (no account needed, structured answers, and a textarea the tester can

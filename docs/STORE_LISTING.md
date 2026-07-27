@@ -12,9 +12,8 @@ decisions/assets still needed from Christian.
   > Review and create Anki flashcards on any page via your local AnkiConnect —
   > with focus lockdown, schedules, and site gates.
 - **Category:** Productivity → Education
-- ☐ Support email (also referenced by docs/PRIVACY.md)
-- ☐ Privacy-policy URL (host docs/PRIVACY.md somewhere linkable — GitHub Pages
-  or a gist is fine)
+- [x] Support email: `tabdeckanki@gmail.com` (also referenced by docs/PRIVACY.md)
+- [x] Privacy-policy URL: https://gist.github.com/aeciprocus/57fd487724e3df8adf33a24529ae4df3
 
 Both ☐ values also live in code, in **`shared/support.js`** (`Support.EMAIL`,
 `Support.PRIVACY_URL`, plus `Support.BUG_REPORT_URL` for the in-popup "Report a

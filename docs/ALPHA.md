@@ -12,38 +12,26 @@ exists, so nothing dead ships in the meantime.
 
 | Constant | What to put there | Status |
 |---|---|---|
-| `Support.EMAIL` | The dedicated support address (not a personal inbox — it goes in a public listing and gets scraped) | ☐ |
+| `Support.EMAIL` | The dedicated support address (not a personal inbox — it goes in a public listing and gets scraped) | `tabdeckanki@gmail.com` |
 | `Support.BUG_REPORT_URL` | The Google Form's public "send" link | ☐ |
-| `Support.PRIVACY_URL` | Hosted copy of `docs/PRIVACY.md` | ☐ |
+| `Support.PRIVACY_URL` | Hosted copy of `docs/PRIVACY.md` | [gist](https://gist.github.com/aeciprocus/57fd487724e3df8adf33a24529ae4df3) |
 
 Mirror `EMAIL` and `PRIVACY_URL` into `docs/STORE_LISTING.md` and the contact
 line of `docs/PRIVACY.md` at the same time — the store listing, the policy, and
 the extension UI must show the same address.
 
-## 2. Google Form — questions to create
+## 2. Google Form — build spec
 
-Keep it short; every extra field costs completions. Settings: **collect email
-addresses = optional** (you need a reply path, but requiring it filters people),
-**allow response editing = on**, responses → new Sheet.
+Full question list, exact settings, and the reasoning behind each one now live
+in **`docs/BUG_REPORT_FORM.md`** — build the form from that doc directly.
+(Correction to what used to be written here: there is no Forms setting that
+makes the built-in email collection *optional* — "Responder input" always
+injects a required email question. The optional-email design is Question 6 in
+that doc, a plain manually-added question, not the built-in toggle.)
 
-1. **What went wrong?** — long answer, required.
-   Help text: "What did you expect, and what happened instead?"
-2. **What were you doing when it happened?** — long answer, required.
-   Help text: "The steps you took, if you can retrace them. 'I don't know' is a
-   fine answer."
-3. **Diagnostics** — long answer, required.
-   Help text: "In the extension popup, open Help → About and click **Report a
-   bug** — that copies this for you. Paste it here. It contains no card content,
-   deck names, or browsing history."
-4. **How often does it happen?** — multiple choice: Once / Sometimes /
-   Every time / Not sure.
-5. **Anything else?** — long answer, optional. ("Screenshots welcome — reply to
-   the confirmation email with them.")
-6. **Your email** — optional, only if you want a reply.
-
-The diagnostics field is the one that pays for the whole form: it carries the
-extension version, the renderer, Chrome version, connection state, session
-state, and the last 25 internal errors. A report without it is usually
+The diagnostics field (Question 3) is the one that pays for the whole form: it
+carries the extension version, the renderer, Chrome version, connection state,
+session state, and the last 25 internal errors. A report without it is usually
 unactionable.
 
 ## 3. Before the post

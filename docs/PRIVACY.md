@@ -77,6 +77,6 @@ and report to no one.
 If this policy ever changes, the change will be visible in this document and
 in the extension's changelog before it takes effect.
 
-Questions: ☐ **support email to be added before publication** — the same
-address as `Support.EMAIL` in `shared/support.js` and the support-email field
-of the Web Store listing. All three must match.
+Questions: **tabdeckanki@gmail.com** — the same address as `Support.EMAIL` in
+`shared/support.js` and the support-email field of the Web Store listing. All
+three must match.
