@@ -1,4 +1,4 @@
-# Privacy Policy — TabDeck
+# TabDeck Privacy Policy
 
 _Last updated: 2026-07-18_
 
@@ -14,11 +14,11 @@ automatic error reporting, and no remote servers of any kind.
 All data lives in Chrome's extension storage **on your device** and never
 leaves it:
 
-- **Your settings** — chosen deck, timers, focus schedule, whitelist/blacklist,
+- **Your settings:** chosen deck, timers, focus schedule, whitelist/blacklist,
   display preferences, AnkiConnect port/API key (if you set one).
-- **Session state** — whether a review session is running, quota progress.
-- **A card cache** — the card currently being reviewed (including its images
-  and audio, fetched from your local Anki) is held temporarily so it can be
+- **Session state:** whether a review session is running, quota progress.
+- **A card cache:** the card currently being reviewed (including its images
+  and audio, fetched from your local Anki), held temporarily so it can be
   shown to you; it is cleared as you review.
 
 Uninstalling the extension deletes all of it. Nothing is synced to any cloud
@@ -28,10 +28,10 @@ this extension.)
 
 ## Network traffic, exhaustively
 
-1. **`http://127.0.0.1` (your computer)** — every flashcard operation talks to
+1. **`http://127.0.0.1` (your computer):** every flashcard operation talks to
    the AnkiConnect add-on inside your local Anki app. This traffic never
    crosses the network.
-2. **Image fetches you explicitly trigger** — when you right-click an image
+2. **Image fetches you explicitly trigger:** when you right-click an image
    and choose "Image Occlusion from this image", the extension downloads that
    one image so you can mask it. The image goes straight into your local Anki
    collection and nowhere else.
@@ -46,7 +46,7 @@ read, record, or transmit page content, browsing history, or keystrokes.
 URL hostnames are compared **locally** against the whitelist/blacklist you
 wrote, solely to decide whether a focus overlay should appear.
 
-Card content is rendered in an isolated, sandboxed frame — it is never
+Card content is rendered in an isolated, sandboxed frame; it is never
 injected into the web page itself, so pages you visit cannot read your cards
 either.
 
@@ -57,7 +57,7 @@ anywhere: it assembles a technical summary **on your device** and puts it on
 your clipboard, and it only runs when you press it. You choose whether to paste
 it into a bug report, and you can read it first.
 
-The summary describes the extension's own state — extension/Chrome versions,
+The summary describes the extension's own state: extension/Chrome versions,
 connection status, whether a session is running, your settings as
 counts/on-off values, and recent internal error messages. By design it excludes
 card content, deck/note-type/tag names, the entries of your whitelist and
@@ -77,6 +77,6 @@ and report to no one.
 If this policy ever changes, the change will be visible in this document and
 in the extension's changelog before it takes effect.
 
-Questions: **tabdeckanki@gmail.com** — the same address as `Support.EMAIL` in
-`shared/support.js` and the support-email field of the Web Store listing. All
-three must match.
+Questions: **tabdeckanki@gmail.com** (the same address as `Support.EMAIL` in
+`shared/support.js` and the support-email field of the Web Store listing; all
+three must match).

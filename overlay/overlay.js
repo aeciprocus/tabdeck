@@ -218,7 +218,7 @@
         awaitingNext = false;
         destroySandbox();
         controls.hidden = true;
-        setStatus(deck ? `“${deck}” is finished for now 🎉` : 'Finished for now 🎉');
+        setStatus(deck ? `"${deck}" is finished for now 🎉` : 'Finished for now 🎉');
     }
 
     // ---- Live shell state (progress + connection) ----
@@ -270,14 +270,14 @@
     // Persistent-failure surfacing: a lockdown session must explain itself
     // when Anki stops answering instead of hanging on "Fetching card…".
     const CONNECTION_COPY = {
-        UNREACHABLE: "Anki isn't reachable — reopen Anki and this session will continue.",
-        TIMEOUT: 'Anki is busy or showing a dialog — bring the Anki window to the front.',
-        PROFILE_NOT_OPEN: 'No Anki profile is open — pick your profile in the Anki window.',
-        ORIGIN_BLOCKED: 'Anki refused the connection — open the extension popup for a one-click fix.',
-        APIKEY_REQUIRED: 'AnkiConnect needs its API key — set it in the extension popup (Settings).',
-        FOREIGN_SERVICE: "Something else is using Anki's port — open the extension popup for fixes.",
+        UNREACHABLE: "Anki isn't reachable. Reopen Anki and this session will continue.",
+        TIMEOUT: 'Anki is busy or showing a dialog. Bring the Anki window to the front.',
+        PROFILE_NOT_OPEN: 'No Anki profile is open. Pick your profile in the Anki window.',
+        ORIGIN_BLOCKED: 'Anki refused the connection. Open the extension popup for a one-click fix.',
+        APIKEY_REQUIRED: 'AnkiConnect needs its API key. Set it in the extension popup (Settings).',
+        FOREIGN_SERVICE: "Something else is using Anki's port. Open the extension popup for fixes.",
         OLD_ANKICONNECT: 'The AnkiConnect add-on needs an update (Tools → Add-ons → Check for Updates).',
-        PERMISSION_DENIED: 'Anki declined access — open the extension popup to request it again.',
+        PERMISSION_DENIED: 'Anki declined access. Open the extension popup to request it again.',
     };
 
     function applyShellState(msg) {
@@ -448,7 +448,7 @@
                 filenames: replayFiles,
             });
         } catch (_) {
-            toast('Extension is reloading — try again.', false);
+            toast('Extension is reloading, try again.', false);
             return;
         }
         if (!resp) return;
@@ -573,7 +573,7 @@
         panel.innerHTML = `
             <div class="afe-inner">
                 <div class="afe-title">Edit note fields
-                    <span class="afe-hint">(raw field content — saved straight into Anki)</span>
+                    <span class="afe-hint">(raw field content, saved straight into Anki)</span>
                 </div>
                 ${names.map(n => `
                     <label class="afe-label">${esc(n)}</label>
@@ -601,7 +601,7 @@
                 { type: 'UPDATE_NOTE_FIELDS', noteId: currentCard.noteId, fields },
                 (resp) => {
                     if (chrome.runtime.lastError || !resp?.ok) {
-                        status.textContent = 'Save failed — is Anki open?';
+                        status.textContent = 'Save failed, is Anki open?';
                         return;
                     }
                     status.textContent = 'Saved ✓';

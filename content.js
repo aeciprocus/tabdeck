@@ -60,7 +60,7 @@
         // extension reload/update orphans every live content script), and
         // chrome://extensions collects warn/error into its Errors panel — where
         // one routine reload buries real failures under a line per open tab.
-        console.log('CONTENT: extension context invalidated — removing overlay (fail-open).');
+        console.log('CONTENT: extension context invalidated, removing overlay (fail-open).');
         try { clearInterval(orphanWatchdog); } catch (_) {}
         try { document.removeEventListener('keydown', blockEscapeKeys, true); } catch (_) {}
         try { document.removeEventListener('keydown', handleSpacebarShortcut, true); } catch (_) {}
@@ -82,7 +82,7 @@
     function showOrphanNotice() {
         try {
             const n = document.createElement('div');
-            n.textContent = 'Anki extension was updated — reload this page to continue reviewing.';
+            n.textContent = 'Anki extension was updated. Reload this page to continue reviewing.';
             n.style.cssText = 'position:fixed;bottom:20px;right:20px;z-index:2147483647;' +
                 'background:#2e2e2e;color:#fff;padding:10px 14px;border-radius:8px;' +
                 'font:13px -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;' +
@@ -1263,7 +1263,7 @@
                         <div class="lockdown-label">Focus Mode</div>
                         <div style="display:flex; gap:8px; align-items:center;">
                             <button id="anki-lockdown-pause-btn" class="lockdown-pause-btn" title="Give yourself a 15-second break (one-time use)">⏸ 15s</button>
-                            <button id="anki-lockdown-unlock-btn" class="lockdown-unlock-btn" title="Skip this session — the next one costs 2× cards">Emergency Unlock</button>
+                            <button id="anki-lockdown-unlock-btn" class="lockdown-unlock-btn" title="Skip this session, the next one costs 2× cards">Emergency Unlock</button>
                             <div id="lockdown-status-text" class="lockdown-counter">-- / --</div>
                         </div>
                     </div>
@@ -1516,7 +1516,7 @@
             // show a button that does nothing.
             revealAnswerBtn.style.display = 'none';
             console.log('CONTENT: IO card detected but no active shape found (qshape/active class). ' +
-                        'Reveal Answer hidden — use Reveal All. Overlay sample:',
+                        'Reveal Answer hidden, use Reveal All. Overlay sample:',
                         overlay.innerHTML.slice(0, 250));
         }
         // Reset Reveal All label too, since we re-wire across sides.
@@ -1955,9 +1955,8 @@
             e.preventDefault();
             e.stopPropagation();
             const ok = confirm(
-                'Emergency Unlock?\n\nFocus drops now and comes back after one break. '
-                + 'Your next session has 2× the cards, and you cannot skip again '
-                + 'until you finish it.');
+                'Skip this Focus session?\n\nThe next session will be 2× the cards, '
+                + 'and skipping is disabled until you complete it.');
             if (!ok) return;
             btn.disabled = true;
             chrome.runtime.sendMessage({ type: 'EMERGENCY_UNLOCK' }).catch(() => {});
@@ -2025,7 +2024,7 @@
         panel.innerHTML = `
             <div class="afe-inner">
                 <div class="afe-title">Edit note fields
-                    <span class="afe-hint">(raw field content — saved straight into Anki)</span>
+                    <span class="afe-hint">(raw field content, saved straight into Anki)</span>
                 </div>
                 ${names.map(n => `
                     <label class="afe-label">${escapeHTML(n)}</label>
@@ -2061,7 +2060,7 @@
                     { type: 'UPDATE_NOTE_FIELDS', noteId: card.noteId, fields },
                     (resp) => {
                         if (chrome.runtime.lastError || !resp?.ok) {
-                            status.textContent = 'Save failed — is Anki open?';
+                            status.textContent = 'Save failed, is Anki open?';
                             return;
                         }
                         // Background re-fetches the card; the incoming
@@ -2070,7 +2069,7 @@
                     }
                 );
             } catch (err) {
-                status.textContent = 'Save failed — extension was reloaded.';
+                status.textContent = 'Save failed, extension was reloaded.';
             }
         });
 
@@ -2581,7 +2580,7 @@ function handleSpacebarShortcut(e) {
                 filenames: currentSideAudioFiles(),
             });
         } catch (_) {
-            moreToast('Extension is reloading — try again.', false);
+            moreToast('Extension is reloading, try again.', false);
             return;
         }
         if (!resp) return;

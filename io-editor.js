@@ -413,8 +413,8 @@ document.addEventListener('DOMContentLoaded', () => {
             const okCount = (ids || []).filter(Boolean).length;
             if (okCount === 0) throw new Error('Anki rejected the notes (addNotes returned no ids).');
 
-            setStatus(`✓ Created ${okCount} card${okCount === 1 ? '' : 's'} in “${deck}”.` +
-                (okCount < notes.length ? `\n${notes.length - okCount} failed — check Anki.` : '') +
+            setStatus(`✓ Created ${okCount} card${okCount === 1 ? '' : 's'} in "${deck}".` +
+                (okCount < notes.length ? `\n${notes.length - okCount} failed, check Anki.` : '') +
                 '\nDraw new masks to make more, or close this tab.', 'ok');
         } catch (e) {
             setStatus('Failed: ' + (e.message || e), 'err');
@@ -484,7 +484,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 meta.sourceUrl = ioEditorPayload.sourceUrl || '';
                 if (ioEditorPayload.error) {
                     loadError.textContent = 'Couldn\'t load the page image (' +
-                        ioEditorPayload.error + ') — paste or choose a file instead.';
+                        ioEditorPayload.error + '). Paste or choose a file instead.';
                 }
                 if (ioEditorPayload.dataUrl) {
                     await loadImage(ioEditorPayload.dataUrl);

@@ -33,7 +33,7 @@ export async function refreshBadge() {
         const left = Math.max(0, (session.lockdownTotalCards || 0) - (session.lockdownCardsCompleted || 0));
         text = String(left);
         color = '#d44c47';
-        title = `Focus session — ${left} card${left === 1 ? '' : 's'} left in the quota`;
+        title = `Focus session: ${left} card${left === 1 ? '' : 's'} left in the quota`;
     } else if (session.isTimerRunning) {
         const alarm = breakAlarm || reviewAlarm;
         if (alarm) {
@@ -41,8 +41,8 @@ export async function refreshBadge() {
             text = `${min}m`;
             color = '#e0ac00';
             title = breakAlarm
-                ? `Focus break — next session in ~${min} min`
-                : `Passive — next card in ~${min} min`;
+                ? `Focus break: next session in ~${min} min`
+                : `Passive: next card in ~${min} min`;
         } else {
             text = '…';
             color = '#e0ac00';
@@ -54,7 +54,7 @@ export async function refreshBadge() {
         ankiState && !REACHABLE_STATES.has(ankiState.state)) {
         text = '!';
         color = '#d44c47';
-        title = 'Anki unreachable — open the popup for fixes';
+        title = 'Anki unreachable, open the popup for fixes';
     }
 
     try {

@@ -150,7 +150,7 @@ document.addEventListener('DOMContentLoaded', () => {
         PERMISSION_DENIED: "Access was declined in Anki",
         APIKEY_REQUIRED:   "AnkiConnect requires an API key (see Settings)",
         PROFILE_NOT_OPEN:  "Anki is open, but no profile is loaded",
-        FOREIGN_SERVICE:   "Something else is using AnkiConnect's port",
+        FOREIGN_SERVICE:   "Something else is using AnkiConnect's port (check AnkiConnect's Configuration)",
         OLD_ANKICONNECT:   "The AnkiConnect add-on needs an update",
     };
     let connectionIssue = null; // diagnosed state object while a connection problem exists
@@ -188,7 +188,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const ok = st.state === 'CONNECTED';
             dot.style.background = ok ? '#22c55e' : (st.state === 'PROFILE_NOT_OPEN' ? '#e0ac00' : '#ef4444');
             text.textContent = ok
-                ? `Connected — AnkiConnect v${st.ankiConnectVersion ?? 6}`
+                ? `Connected: AnkiConnect v${st.ankiConnectVersion ?? 6}`
                 : (HELP_CONN_TEXT[st.state] || st.state);
             age.textContent = st.checkedAt
                 ? `· checked ${Math.max(0, Math.round((Date.now() - st.checkedAt) / 1000))}s ago` : '';
@@ -507,7 +507,7 @@ document.addEventListener('DOMContentLoaded', () => {
             emergencyUnlockBtn.style.opacity = lockdownDebt ? '0.5' : '';
             emergencyUnlockBtn.style.cursor = lockdownDebt ? 'not-allowed' : '';
             emergencyUnlockBtn.title = lockdownDebt
-                ? "Locked — finish your 2× penalty session to earn back the skip"
+                ? "Locked: finish your 2× penalty session to earn back the skip"
                 : "";
         }
 
@@ -520,7 +520,7 @@ document.addEventListener('DOMContentLoaded', () => {
             btn.disabled = stopBlocked;
             btn.style.opacity = stopBlocked ? '0.5' : '';
             btn.style.cursor = stopBlocked ? 'not-allowed' : '';
-            btn.title = stopBlocked ? 'Schedule block active — use Emergency Unlock to bail' : '';
+            btn.title = stopBlocked ? 'Schedule block active. Use Emergency Unlock to bail' : '';
         });
 
         // Check active mode first
@@ -528,7 +528,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (lockdownActive) {
                 scheduleNudged = false;
                 statusText.textContent = "⚠️ Card on screen";
-                statusText.title = "A session is active — finish the cards on screen.";
+                statusText.title = "A session is active. Finish the cards on screen.";
                 statusDot.className = 'status-dot';
                 statusDot.style.backgroundColor = "#FF9800"; // Orange
                 return;
@@ -561,7 +561,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         : '🔒 Focus resuming…';
                     statusText.title = lockdownDebt
                         ? 'Focus is on break. Time until the next card session, which runs at 2× cards (Emergency Unlock debt).'
-                        : 'Focus is on break — time until the next card session starts.';
+                        : 'Focus is on break. Time until the next card session starts.';
                 }
             } else {
                 // Running, but no session and no pending alarm — a stranded gap
@@ -662,10 +662,10 @@ document.addEventListener('DOMContentLoaded', () => {
     const rendererHelp = document.getElementById('renderer-help');
     if (rendererToggle) {
         const HELP = {
-            off: 'Classic display — the original look. Deck templates that rely on '
-               + 'JavaScript (AnKing one-by-one, Persistence, pixorize buttons) will not run.',
-            on: 'Cards render in an isolated sandbox, so deck JavaScript works. '
-              + 'Newer and less tested — switch back any time if a card looks wrong.',
+            off: 'Classic display. Deck templates that rely on '
+               + 'JavaScript (AnKing one-by-one, Persistence, pixorize buttons) may not run (correctly).',
+            on: 'Cards render in an isolated sandbox, so deck JavaScript should work. '
+              + 'Switch back and report any time if a card looks wrong.',
         };
         const paint = (on) => { if (rendererHelp) rendererHelp.textContent = on ? HELP.on : HELP.off; };
         chrome.storage.local.get('rendererV2', (d) => {
@@ -820,7 +820,7 @@ document.addEventListener('DOMContentLoaded', () => {
         // remember to paste, mostly just writes "it broke" instead.
         const reportBtn = document.getElementById('report-bug-btn');
         if (reportBtn) {
-            const href = Support.bugReportHref(`Bug report — v${version}`);
+            const href = Support.bugReportHref(`Bug report (v${version})`);
             if (href) {
                 reportBtn.style.display = '';
                 reportBtn.addEventListener('click', async () => {
@@ -839,7 +839,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     // still beats no report at all.
                     chrome.tabs.create({ url: href });
                     reportBtn.textContent = copied
-                        ? '✓ Copied — paste it in' : 'Opened — see console for details';
+                        ? '✓ Copied, paste it in' : 'Opened, see console for details';
                     setTimeout(() => {
                         reportBtn.textContent = 'Report a bug';
                         reportBtn.disabled = false;
@@ -858,9 +858,9 @@ document.addEventListener('DOMContentLoaded', () => {
                     report = await Diagnostics.collect();
                     btn.textContent = (await copyText(JSON.stringify(report, null, 2)))
                         ? '✓ Copied to clipboard'
-                        : 'Copy blocked — logged to console';
+                        : 'Copy blocked, logged to console';
                 } catch (e) {
-                    btn.textContent = 'Could not collect — see console';
+                    btn.textContent = 'Could not collect, see console';
                     console.error('Diagnostics failed:', e);
                 }
                 // Always log it too: if the clipboard is unavailable the tester
@@ -1035,10 +1035,10 @@ document.addEventListener('DOMContentLoaded', () => {
         // again. This is what stops chained skips.
         const { lockdownDebt } = await chrome.storage.local.get('lockdownDebt');
         if (lockdownDebt) {
-            statusText.textContent = "No skip available — finish your penalty session first.";
+            statusText.textContent = "No skip available. Finish your penalty session first.";
             return;
         }
-        if (confirm("Emergency Unlock? You get one cycle off — Focus drops now and comes back after one break. Your schedule still controls when Focus is on, and your next session has 2× the cards (no skipping again until you finish it).")) {
+        if (confirm("Skip this Focus session?\n\nThe next session will be 2× the cards, and skipping is disabled until you complete it.")) {
             // Hand off to the background: it sets the debt, removes the overlay,
             // and (under a locked schedule) grants a reprieve until the current
             // block ends so the schedule doesn't instantly re-lock.
@@ -1110,21 +1110,21 @@ document.addEventListener('DOMContentLoaded', () => {
                 note: { deckName: deck, modelName: model, fields: fields, tags: tagsInput.value.split(/\s+/).filter(Boolean) }
             });
             AnkiClient.noteResult(true);
-            setAddStatus(`Added to “${deck}” ✓`, true);
+            setAddStatus(`Added to "${deck}" ✓`, true);
             document.querySelectorAll('.editable-field').forEach(el => el.innerHTML = '');
         } catch (error) {
             if (error.kind === 'api-error') {
                 let msg = `Anki refused the note: ${error.apiError}`;
                 if (/duplicate/i.test(error.apiError)) {
-                    msg = 'Duplicate — an identical note already exists.';
+                    msg = 'Duplicate: an identical note already exists.';
                 } else if (/cloze/i.test(error.apiError)) {
-                    msg = 'This note type is cloze-based — the first field needs a {{c1::…}} deletion.';
+                    msg = 'This note type is cloze-based, so the first field needs a {{c1::…}} deletion.';
                 } else if (/empty/i.test(error.apiError)) {
                     msg = "The first field can't be empty.";
                 }
                 setAddStatus(msg, false);
             } else {
-                setAddStatus('Connection problem — see the status bar below.', false);
+                setAddStatus('Connection problem, see the status bar below.', false);
                 const state = AnkiClient.classifyError(error);
                 if (state) {
                     AnkiClient.noteResult(false, error);
@@ -1225,6 +1225,12 @@ document.addEventListener('DOMContentLoaded', () => {
         let draft = blank();
         let painting = false;
         let paintValue = false; // profile id (or false to erase) for this drag
+        // Rectangle drag-select: mousedown drops the anchor corner, mouseenter
+        // over another cell tracks the opposite corner, and only mouseup commits
+        // the whole rectangle to `draft`. cellEls mirrors the grid for O(1)
+        // lookup instead of re-querying the DOM on every cell the drag crosses.
+        let anchorDay = null, anchorSlot = null, curDay = null, curSlot = null;
+        let cellEls = [];
         let editable = true;  // false while the 3-day lock is in force
         let lockedUntil = 0;
         // Cells hold a profile id; profiles carry the quota + break length.
@@ -1266,6 +1272,34 @@ document.addEventListener('DOMContentLoaded', () => {
             if (el) paintCell(el, value);
             markDirty();
         }
+        // Is (day, slot) inside the rectangle currently spanned by the drag?
+        function inDragRect(day, slot) {
+            if (anchorDay === null) return false;
+            const d0 = Math.min(anchorDay, curDay), d1 = Math.max(anchorDay, curDay);
+            const s0 = Math.min(anchorSlot, curSlot), s1 = Math.max(anchorSlot, curSlot);
+            return day >= d0 && day <= d1 && slot >= s0 && slot <= s1;
+        }
+        // Repaint every cell to reflect the live drag rectangle without
+        // touching `draft` — cells outside the rectangle fall back to their
+        // last committed value, so shrinking the drag un-previews them.
+        function updateDragPreview() {
+            for (let day = 0; day < 7; day++) {
+                for (let slot = 0; slot < SLOTS; slot++) {
+                    const el = cellEls[day]?.[slot];
+                    if (!el) continue;
+                    paintCell(el, inDragRect(day, slot) ? paintValue : draft[day][slot]);
+                }
+            }
+        }
+        // Write the drag rectangle into `draft` on release.
+        function commitDragRect() {
+            const d0 = Math.min(anchorDay, curDay), d1 = Math.max(anchorDay, curDay);
+            const s0 = Math.min(anchorSlot, curSlot), s1 = Math.max(anchorSlot, curSlot);
+            for (let day = d0; day <= d1; day++) {
+                for (let slot = s0; slot <= s1; slot++) draft[day][slot] = paintValue;
+            }
+            markDirty();
+        }
         // Day/time labels fill with the selected profile, or clear when the
         // whole row/column already belongs to it.
         function toggleDay(day) {
@@ -1283,6 +1317,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         function render() {
             gridEl.innerHTML = '';
+            cellEls = Array.from({ length: 7 }, () => new Array(SLOTS).fill(null));
             const header = document.createElement('div');
             header.className = 'sched-row sched-header';
             const corner = document.createElement('div');
@@ -1313,15 +1348,23 @@ document.addEventListener('DOMContentLoaded', () => {
                     cell.dataset.day = day;
                     cell.dataset.slot = slot;
                     paintCell(cell, draft[day][slot]);
+                    cellEls[day][slot] = cell;
                     cell.addEventListener('mousedown', (e) => {
                         if (!editable) return;
                         e.preventDefault();
                         painting = true;
-                        // Same profile again = erase; anything else = repaint.
+                        anchorDay = curDay = day;
+                        anchorSlot = curSlot = slot;
+                        // Same profile again = erase; anything else = fill.
                         paintValue = (draft[day][slot] === selectedId) ? false : selectedId;
-                        setCell(day, slot, paintValue);
+                        updateDragPreview();
                     });
-                    cell.addEventListener('mouseenter', () => { if (painting) setCell(day, slot, paintValue); });
+                    cell.addEventListener('mouseenter', () => {
+                        if (!painting) return;
+                        curDay = day;
+                        curSlot = slot;
+                        updateDragPreview();
+                    });
                     row.appendChild(cell);
                 }
                 gridEl.appendChild(row);
@@ -1344,16 +1387,22 @@ document.addEventListener('DOMContentLoaded', () => {
             gridEl.style.opacity = editable ? '' : '0.6';
             if (lockStatusEl) {
                 if (frozen) {
-                    lockStatusEl.textContent = `Locked until ${new Date(lockedUntil).toLocaleString()} — grid and profiles are frozen; you can't edit blocks away, change a profile's quota, or un-lock early.`;
+                    lockStatusEl.textContent = `Locked until ${new Date(lockedUntil).toLocaleString()}: grid and modes are frozen; you can't edit blocks away, change a mode's quota, or unlock early.`;
                 } else if (locked) {
-                    lockStatusEl.textContent = 'Active — grid is committed. Untick to deactivate, or edit and Save to re-lock 3 days.';
+                    lockStatusEl.textContent = 'Active. Untick to deactivate or you can edit and save to re-lock for 3 days.';
                 } else {
-                    lockStatusEl.textContent = 'Off — filled blocks still hold Focus (Emergency Unlock to bail). Lock to also freeze the grid for 3 days.';
+                    lockStatusEl.textContent = 'Off: filled blocks still hold Focus (Emergency Unlock to bail). Lock to also freeze the grid for 3 days.';
                 }
             }
         }
 
-        document.addEventListener('mouseup', () => { if (painting) { painting = false; persist(); } });
+        document.addEventListener('mouseup', () => {
+            if (!painting) return;
+            painting = false;
+            commitDragRect();
+            anchorDay = anchorSlot = curDay = curSlot = null;
+            persist();
+        });
         if (clearBtn) clearBtn.addEventListener('click', () => { if (!editable) return; draft = blank(); render(); persist(); });
         if (workdaysBtn) workdaysBtn.addEventListener('click', () => {
             if (!editable) return;
@@ -1387,7 +1436,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 const mm = p.minutes, ss = String(p.seconds).padStart(2, '0');
                 meta.textContent = `${p.cards}c · ${mm}:${ss}`;
                 chip.append(dot, name, meta);
-                chip.title = `${p.name} — ${p.cards} cards per session, ${mm}:${ss} break`;
+                chip.title = `${p.name}: ${p.cards} cards per session, ${mm}:${ss} break`;
                 chip.addEventListener('click', () => {
                     selectedId = p.id;
                     renderProfileBar();
@@ -1402,7 +1451,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 sw.className = 'sw';
                 sw.style.background = sel ? sel.color : '';
                 sw.style.borderColor = sel ? sel.color : '';
-                legendEl.append(sw, document.createTextNode(` painting: ${sel ? sel.name : '—'}`));
+                legendEl.append(sw, document.createTextNode(` painting: ${sel ? sel.name : '-'}`));
             }
         }
 
@@ -1466,7 +1515,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (!editable || !editingId || profiles.length < 2) return;
             const p = profiles.find(x => x.id === editingId);
             const used = draft.some(d => d.some(v => v === editingId));
-            if (!confirm(`Delete the “${p ? p.name : ''}” profile?` +
+            if (!confirm(`Delete the "${p ? p.name : ''}" mode?` +
                 (used ? '\n\nThe blocks using it will be cleared from the schedule.' : ''))) return;
             profiles = profiles.filter(x => x.id !== editingId);
             draft = draft.map(d => d.map(v => (v === editingId ? false : v)));

@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html>
 <head>
-    <title>Set up — TabDeck</title>
+    <title>TabDeck setup</title>
     <meta charset="utf-8">
     <style>
         :root {
@@ -143,18 +143,18 @@
     <section data-screen="unreachable" hidden>
         <h1>Let's connect to Anki</h1>
         <ol class="steps">
-            <li><b>Install Anki</b> — the free desktop app — if you haven't yet.
+            <li><b>Install Anki</b> (the free desktop app) if you haven't yet.
                 <a href="https://apps.ankiweb.net/" target="_blank" rel="noopener">apps.ankiweb.net</a></li>
             <li><b>Install the AnkiConnect add-on.</b> In Anki: <b>Tools → Add-ons → Get Add-ons…</b>, paste this code, then restart Anki:
                 <div class="codebox"><code id="addon-code">2055492159</code><button id="copy-code-btn" class="btn btn-small">Copy</button></div></li>
             <li><b>Keep Anki running</b> in the background.</li>
         </ol>
-        <p class="caption"><span class="spinner"></span>Waiting for Anki — this page checks every 2 seconds and will continue automatically.</p>
+        <p class="caption"><span class="spinner"></span>Waiting for Anki. This page checks every 2 seconds and will continue automatically.</p>
     </section>
 
     <section data-screen="timeout" hidden>
         <h1>Anki isn't answering</h1>
-        <p>Anki seems to be running but didn't respond. Bring the Anki window to the front — a dialog (permission request, sync prompt, database check) may be blocking it.</p>
+        <p>Anki seems to be running but didn't respond. Bring the Anki window to the front. A dialog (permission request, sync prompt, database check) may be blocking it.</p>
         <p class="caption"><span class="spinner"></span>Still checking every 2 seconds…</p>
     </section>
 
@@ -165,14 +165,14 @@
             <button id="request-access" class="btn btn-primary">Request access</button>
         </div>
         <div id="waiting-dialog" hidden>
-            <p>Now switch to the <b>Anki window</b> — a dialog is asking whether to allow this extension. Click <b>Yes</b>.</p>
+            <p>Now switch to the <b>Anki window</b>. A dialog is asking whether to allow this extension. Click <b>Yes</b>.</p>
             <p class="caption"><span class="spinner"></span>Waiting for your answer in Anki… <a href="#" id="cancel-request">cancel</a></p>
         </div>
         <details>
             <summary>Prefer to do it manually instead?</summary>
             <p class="small">In Anki: <b>Tools → Add-ons → AnkiConnect → Config</b>. Make sure <code>"webCorsOriginList"</code> contains both lines, then click OK:</p>
             <pre id="manual-json"></pre>
-            <p class="small">Keeping <code>"http://localhost"</code> in the list matters — recent AnkiConnect versions allow browser extensions automatically because of it. Updating the add-on (Tools → Add-ons → Check for Updates) also fixes this.</p>
+            <p class="small">Keeping <code>"http://localhost"</code> in the list matters: recent AnkiConnect versions allow browser extensions automatically because of it. Updating the add-on (Tools → Add-ons → Check for Updates) also fixes this.</p>
         </details>
     </section>
 
@@ -184,29 +184,29 @@
         </div>
         <div id="denied-slow" hidden>
             <h1>Access was declined</h1>
-            <p>Someone clicked <b>No</b> in Anki's dialog. No problem — ask again and choose <b>Yes</b> this time.</p>
+            <p>Someone clicked <b>No</b> in Anki's dialog. No problem: ask again and choose <b>Yes</b> this time.</p>
             <button id="denied-retry-slow" class="btn btn-primary">Request access again</button>
         </div>
     </section>
 
     <section data-screen="apikey" hidden>
         <h1>Enter your AnkiConnect API key</h1>
-        <p>AnkiConnect rejected the key this extension is sending — the two have to match exactly.</p>
-        <p class="small muted">Find it in Anki: <b>Tools → Add-ons → AnkiConnect → Config</b> — the <code>"apiKey"</code> value. If it says <code>null</code>, no key is needed: leave this box <b>empty</b> and hit Save.</p>
+        <p>AnkiConnect rejected the key this extension is sending. The two have to match exactly.</p>
+        <p class="small muted">Find it in Anki: <b>Tools → Add-ons → AnkiConnect → Config</b>, the <code>"apiKey"</code> value. If it says <code>null</code>, no key is needed: leave this box <b>empty</b> and hit Save.</p>
         <input type="password" id="apikey-input" placeholder="API key" autocomplete="off">
-        <p class="error" id="apikey-error" hidden>That key didn't work — it must exactly match the <code>"apiKey"</code> value in AnkiConnect's config.</p>
+        <p class="error" id="apikey-error" hidden>That key didn't work: it must exactly match the <code>"apiKey"</code> value in AnkiConnect's config.</p>
         <button id="apikey-save" class="btn btn-primary">Save and test</button>
     </section>
 
     <section data-screen="profile" hidden>
-        <h1>Almost there — open your Anki profile</h1>
+        <h1>Almost there: open your Anki profile</h1>
         <p>Anki is running but no collection is loaded. Switch to Anki and choose your profile (or close whatever dialog is holding it up).</p>
         <p class="caption"><span class="spinner"></span>This page will continue automatically.</p>
     </section>
 
     <section data-screen="foreign" hidden>
         <h1>Something else is using Anki's port</h1>
-        <p>Port <span data-bind="port"></span> answered, but it isn't AnkiConnect. Another program is probably using it. Quit that program — or change AnkiConnect's port (Anki: <b>Tools → Add-ons → AnkiConnect → Config → <code>"webBindPort"</code></b>, then <b>restart Anki</b>) and enter the same port below.</p>
+        <p>Port <span data-bind="port"></span> answered, but it isn't AnkiConnect. Another program is probably using it. Quit that program, or change AnkiConnect's port (Anki: <b>Tools → Add-ons → AnkiConnect → Config → <code>"webBindPort"</code></b>, then <b>restart Anki</b>) and enter the same port below.</p>
         <p class="caption"><span class="spinner"></span>Checking every 2 seconds…</p>
     </section>
 
@@ -221,12 +221,12 @@
         <p id="done-version" class="muted"></p>
         <label class="deck-label" for="deck-picker">Default deck for review sessions</label>
         <select id="deck-picker"></select>
-        <p class="muted small">Tip: pin the extension — click the puzzle icon in Chrome's toolbar, then the pin next to <i>TabDeck</i>.</p>
+        <p class="muted small">Tip: pin the extension. Click the puzzle icon in Chrome's toolbar, then the pin next to <i>TabDeck</i>.</p>
         <button id="finish" class="btn btn-primary">Finish</button>
     </section>
 
     <details id="advanced" hidden>
-        <summary>Advanced: Anki uses a different port?</summary>
+        <summary>Advanced: Is AnkiConnect using a different port?</summary>
         <input type="number" id="advanced-port" placeholder="8765" min="1" max="65535">
         <p class="small">AnkiConnect's port is <code>"webBindPort"</code> in its config (Anki: Tools → Add-ons → AnkiConnect → Config). Changing it there requires an Anki restart; this field updates the extension side instantly.</p>
     </details>

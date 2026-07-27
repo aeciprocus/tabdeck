@@ -1,4 +1,4 @@
-# Chrome Web Store listing — working draft
+# Chrome Web Store listing: working draft
 
 Everything the CWS dashboard asks for, in one place. Sources:
 ONBOARDING_IMPLEMENTATION_GUIDE.md §6.2 (justification drafts, verified against
@@ -9,7 +9,7 @@ decisions/assets still needed from Christian.
 
 - **Name:** TabDeck
 - **Short description** (≤132 chars):
-  > Review and create Anki flashcards on any page via your local AnkiConnect —
+  > Review and create Anki flashcards on any page via your local AnkiConnect,
   > with focus lockdown, schedules, and site gates.
 - **Category:** Productivity → Education
 - [x] Support email: `tabdeckanki@gmail.com` (also referenced by docs/PRIVACY.md)
@@ -17,52 +17,51 @@ decisions/assets still needed from Christian.
 
 Both ☐ values also live in code, in **`shared/support.js`** (`Support.EMAIL`,
 `Support.PRIVACY_URL`, plus `Support.BUG_REPORT_URL` for the in-popup "Report a
-bug" link). Fill that file and these fields together — the store listing, the
+bug" link). Fill that file and these fields together: the store listing, the
 privacy policy, and the extension UI must all show the same address. Until it is
 filled the popup simply hides the links rather than shipping dead ones.
 
 ## Single-purpose statement (privacy tab)
 
 > Review and create Anki flashcards from the browser by connecting to the
-> user's own local Anki app through the AnkiConnect add-on. All features —
-> card overlays, focus lockdown, schedules, site gates, image-occlusion
-> creation — are surfaces of that one purpose.
+> user's own local Anki app through the AnkiConnect add-on. Card overlays,
+> focus lockdown, schedules, site gates, and image-occlusion creation are all
+> surfaces of that one purpose.
 
 ## Full description (draft)
 
-> **Your Anki reviews, everywhere you browse — powered by your own Anki.**
+> **Your Anki reviews, everywhere you browse.**
 >
-> TabDeck connects to the Anki app already running on your
-> computer (via the free AnkiConnect add-on) and brings your real reviews into
-> the browser. Real scheduler, real decks, real progress — because it *is*
-> your Anki doing the scheduling.
+> TabDeck connects to the Anki app already running on your computer (via the
+> free AnkiConnect add-on) and brings your real reviews into the browser. It's
+> your own Anki doing the scheduling, so the deck, the progress, and the due
+> dates are all the real thing.
 >
-> - **Passive mode** — a card floats over the page at an interval you choose.
-> - **Focus mode** — commit to a quota: the page is covered until you finish
->   your cards. One 15-second break per session. Emergency Unlock always
->   available (your next session costs 2× cards).
-> - **Schedule** — paint a weekly grid; Focus engages itself during the blocks
->   you filled.
-> - **Site gates** — earn your time-sink sites: N cards buys M minutes.
-> - **Create everywhere** — add notes from the popup, or right-click any image
->   for Image Occlusion cards with a built-in mask editor.
-> - **Full deck fidelity** — cloze, type-in answers with Anki's diff, audio
->   with autoplay, LaTeX math, night mode, your note types' styling.
+> **Passive mode** floats a card over the page at an interval you choose.
+> **Focus mode** commits you to a quota: the page stays covered until you
+> finish your cards, with one 15-second break per session and Emergency
+> Unlock always available (your next session costs 2× cards if you use it).
+> Paint a weekly **schedule** and Focus engages itself during the blocks you
+> filled, or set up **site gates** so a time-sink site costs N cards for M
+> minutes. You can also create from anywhere: add notes from the popup, or
+> right-click any image for Image Occlusion cards with a built-in mask
+> editor. Cloze, type-in answers with Anki's own diff, audio autoplay, LaTeX
+> math, night mode, and your note types' styling all work as they do in Anki.
 >
-> **Private by construction:** the extension talks only to Anki on your own
-> computer (127.0.0.1). No accounts, no analytics, no servers. Cards render in
-> an isolated sandbox — never injected into the pages you visit.
+> The extension talks only to Anki on your own computer (127.0.0.1). No
+> accounts, no analytics, no servers, and cards render in an isolated
+> sandbox, so they're never injected into the pages you visit.
 >
 > The focus features are self-commitment tools: you set every rule, you
-> consent before anything can lock, Emergency Unlock is always one click away,
-> and disabling or uninstalling the extension always ends everything
+> consent before anything can lock, Emergency Unlock is always one click
+> away, and disabling or uninstalling the extension always ends everything
 > immediately.
 >
-> Requires: the free desktop Anki app + the AnkiConnect add-on (code
+> Requires the free desktop Anki app plus the AnkiConnect add-on (code
 > 2055492159). First-run setup walks you through both and verifies the
 > connection live.
 
-## Permission justifications (privacy tab — one per declared permission)
+## Permission justifications (privacy tab, one per declared permission)
 
 | Permission | Justification text (paste as-is) |
 |---|---|
@@ -73,8 +72,8 @@ filled the popup simply hides the links rather than shipping dead ones.
 | `tabs` | Opens the extension's own pages (setup, editor), shows the review overlay on the tab the user is viewing, and keeps the focus overlay consistent across the user's tabs. URLs are compared locally against the user's own white/blacklist; nothing is recorded. |
 | `contextMenus` | Adds the two "Image Occlusion" right-click entries. |
 | `offscreen` | Plays card audio (an MV3 service worker cannot play sound). |
-| `activeTab` | Captures a screenshot of the current page when the user clicks "Occlude a screenshot" (user-gesture-scoped). *(Planned for removal — capture also rides on the host permission.)* |
-| `unlimitedStorage` | Media-heavy cards (audio) can briefly exceed the default storage quota in the current rendering path. *(Planned for removal once the sandboxed renderer fully replaces the legacy path — media will then transfer in memory instead of storage.)* |
+| `activeTab` | Captures a screenshot of the current page when the user clicks "Occlude a screenshot" (user-gesture-scoped). *(Planned for removal: capture also rides on the host permission.)* |
+| `unlimitedStorage` | Media-heavy cards (audio) can briefly exceed the default storage quota in the current rendering path. *(Planned for removal once the sandboxed renderer fully replaces the legacy path; media will then transfer in memory instead of storage.)* |
 
 ## Data-usage disclosures (privacy tab checkboxes)
 
@@ -113,8 +112,8 @@ filled the popup simply hides the links rather than shipping dead ones.
 
 ## Pre-submission checklist
 
-- [ ] Phase 2 cutover done (legacy path removed, KaTeX out of content_scripts)
-      — resolves the `unlimitedStorage` drop and shrinks the content script to
+- [ ] Phase 2 cutover done (legacy path removed, KaTeX out of content_scripts).
+      Resolves the `unlimitedStorage` drop and shrinks the content script to
       its final reviewable size.
 - [ ] Permission drops applied (`unlimitedStorage`, `activeTab`) + manifest
       version bump.

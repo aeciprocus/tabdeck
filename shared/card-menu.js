@@ -52,7 +52,7 @@
     };
     const PROMPT = {
         setDueDate: {
-            text: 'Set due date — days from today.\n\n0 = today, 3 = in three days, 3-5 = a random day in that range. Add "!" to also change the interval (e.g. 3!).',
+            text: 'Set due date: days from today.\n\n0 = today, 3 = in three days, 3-5 = a random day in that range. Add "!" to also change the interval (e.g. 3!).',
             def: '0',
         },
     };
@@ -78,21 +78,21 @@
     // Card Info panel content, built from an AnkiConnect cardsInfo entry.
     function cardInfoRows(info) {
         if (!info) return [];
-        const date = (ms) => ms ? new Date(ms).toLocaleString() : '—';
+        const date = (ms) => ms ? new Date(ms).toLocaleString() : '-';
         const flagName = (FLAGS.find(f => f.n === info.flags) || {}).name || 'None';
-        const due = info.type === 0 ? 'New' : (info.due ? `${info.due}` : '—');
+        const due = info.type === 0 ? 'New' : (info.due ? `${info.due}` : '-');
         return [
             ['Deck', info.deckName],
             ['Note type', info.modelName],
             ['Card', info.template || `#${(info.ord ?? 0) + 1}`],
             ['Due', due],
-            ['Interval', info.interval ? `${info.interval} day${info.interval === 1 ? '' : 's'}` : '—'],
-            ['Ease', info.factor ? `${Math.round(info.factor / 10)}%` : '—'],
+            ['Interval', info.interval ? `${info.interval} day${info.interval === 1 ? '' : 's'}` : '-'],
+            ['Ease', info.factor ? `${Math.round(info.factor / 10)}%` : '-'],
             ['Reviews', String(info.reps ?? 0)],
             ['Lapses', String(info.lapses ?? 0)],
             ['Flag', flagName],
-            ['Note ID', String(info.note ?? '—')],
-            ['Card ID', String(info.cardId ?? '—')],
+            ['Note ID', String(info.note ?? '-')],
+            ['Card ID', String(info.cardId ?? '-')],
             ['Modified', date(info.mod ? info.mod * 1000 : 0)],
         ];
     }
