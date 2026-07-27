@@ -1239,7 +1239,40 @@ document.addEventListener('DOMContentLoaded', () => {
         let editingId = null;   // profile open in the editor (null = new)
         let editorColor = FP.PALETTE[0];
 
-        const colorOf = (id) => (profiles.find(p => p.id === id) || {}).color || 'var(--black)';
+        // While the editor is open, the mode being edited reports the colour
+        // currently picked in the palette instead of its saved one. That single
+        // indirection is what makes the whole grid a live preview: you can flip
+        // between two candidates and watch your real painted blocks change
+        // before committing to either.
+        const colorOf = (id) => {
+            if (editingId && id === editingId && editorEl && !editorEl.hidden) return editorColor;
+            return (profiles.find(p => p.id === id) || {}).color || 'var(--black)';
+        };
+
+        // Colours another mode already owns (the one being edited keeps its
+        // own). Two modes sharing a colour would be indistinguishable once
+        // painted, so the palette refuses the collision.
+        const takenColors = () => new Set(
+            profiles.filter(p => p.id !== editingId).map(p => p.color));
+
+        // Default colour for a NEW mode: the first nobody is using, so you
+        // never have to hunt for a free one. Falls back to the old cycling
+        // behaviour once the palette is exhausted.
+        function firstFreeColor() {
+            const taken = takenColors();
+            return FP.PALETTE.find(c => !taken.has(c))
+                || FP.PALETTE[profiles.length % FP.PALETTE.length];
+        }
+
+        // Repaint every surface that carries a mode colour, WITHOUT rebuilding
+        // the grid: render() clears innerHTML, which would throw away the
+        // user's scroll position in a 48-row grid on every palette click.
+        function repaintColors() {
+            if (gridEl) gridEl.querySelectorAll('.sched-cell').forEach(el => {
+                paintCell(el, draft[+el.dataset.day][+el.dataset.slot]);
+            });
+            renderProfileBar();
+        }
 
         const slotLabel = (s) => `${String(Math.floor(s / 2)).padStart(2, '0')}:${s % 2 ? '30' : '00'}`;
         const cellOf = (day, slot) => gridEl.querySelector(`.sched-cell[data-day="${day}"][data-slot="${slot}"]`);
@@ -1428,7 +1461,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 chip.className = 'profile-chip' + (p.id === selectedId ? ' selected' : '');
                 const dot = document.createElement('span');
                 dot.className = 'dot';
-                dot.style.background = p.color;
+                dot.style.background = colorOf(p.id);   // honours the live preview
                 const name = document.createElement('span');
                 name.textContent = p.name;
                 const meta = document.createElement('span');
@@ -1449,8 +1482,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 legendEl.innerHTML = '';
                 const sw = document.createElement('span');
                 sw.className = 'sw';
-                sw.style.background = sel ? sel.color : '';
-                sw.style.borderColor = sel ? sel.color : '';
+                sw.style.background = sel ? colorOf(sel.id) : '';
+                sw.style.borderColor = sel ? colorOf(sel.id) : '';
                 legendEl.append(sw, document.createTextNode(` painting: ${sel ? sel.name : '-'}`));
             }
         }
@@ -1458,14 +1491,29 @@ document.addEventListener('DOMContentLoaded', () => {
         function renderEditorColors() {
             const wrap = document.getElementById('pe-colors');
             if (!wrap) return;
+            const taken = takenColors();
+            // Once every palette colour is spoken for (8+ modes) the no-duplicates
+            // rule would leave nothing selectable, so it lifts rather than
+            // trapping you in an editor you can't finish.
+            const allTaken = FP.PALETTE.every(c => taken.has(c));
             wrap.innerHTML = '';
             FP.PALETTE.forEach(c => {
+                const owner = allTaken
+                    ? null
+                    : profiles.find(p => p.id !== editingId && p.color === c);
                 const b = document.createElement('button');
                 b.type = 'button';
-                b.className = 'pe-color' + (c === editorColor ? ' selected' : '');
+                b.className = 'pe-color'
+                    + (c === editorColor ? ' selected' : '')
+                    + (owner ? ' taken' : '');
                 b.style.background = c;
-                b.title = c;
-                b.addEventListener('click', () => { editorColor = c; renderEditorColors(); });
+                b.disabled = !!owner;
+                b.title = owner ? `Already used by "${owner.name}"` : c;
+                if (!owner) b.addEventListener('click', () => {
+                    editorColor = c;
+                    renderEditorColors();
+                    repaintColors();   // live preview against the real grid
+                });
                 wrap.appendChild(b);
             });
         }
@@ -1478,14 +1526,22 @@ document.addEventListener('DOMContentLoaded', () => {
             document.getElementById('pe-cards').value = p ? p.cards : 10;
             document.getElementById('pe-min').value = p ? p.minutes : 5;
             document.getElementById('pe-sec').value = p ? p.seconds : 0;
-            editorColor = p ? p.color : FP.PALETTE[profiles.length % FP.PALETTE.length];
+            editorColor = p ? p.color : firstFreeColor();
             renderEditorColors();
             // The last profile must stay: schedule cells reference one.
             document.getElementById('pe-delete').style.display =
                 (p && profiles.length > 1) ? '' : 'none';
             editorEl.hidden = false;
+            // AFTER un-hiding: colorOf() only previews while the editor is
+            // open. Switching straight from one mode's editor to another's
+            // relies on this to drop the first one's unsaved preview.
+            repaintColors();
         }
-        function closeEditor() { if (editorEl) editorEl.hidden = true; editingId = null; }
+        function closeEditor() {
+            if (editorEl) editorEl.hidden = true;
+            editingId = null;
+            repaintColors();   // discard any unsaved colour preview
+        }
 
         if (addBtn) addBtn.addEventListener('click', () => { if (editable) openEditor(null); });
         if (editSelBtn) editSelBtn.addEventListener('click', () => { if (editable) openEditor(selectedId); });

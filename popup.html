@@ -149,6 +149,13 @@
             border:2px solid transparent; cursor:pointer;
         }
         .pe-color.selected { border-color:var(--text); }
+        /* A colour another mode already owns: dimmed and not clickable, so two
+           modes can never end up indistinguishable on the grid. */
+        .pe-color.taken { opacity:0.28; cursor:not-allowed; }
+        .pe-color.taken::after {
+            content:''; display:block; width:100%; height:100%;
+            border-radius:50%; box-shadow:inset 0 0 0 1px var(--bg);
+        }
 
         h2 {
             font-size: 12px;
