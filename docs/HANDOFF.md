@@ -19,11 +19,11 @@ ARCHITECTURE.md): Phases 0–1 are committed; Phase 2 (sandboxed two-frame
 renderer) is code-complete but **still unverified by a human, and is now an
 opt-in user setting rather than the default** (§3); Phase 3, Phase 4/5 prep,
 and alpha prep are built on top.
-Everything through alpha prep is **committed** as of 2026-07-26 (branch
-`phase3-alpha-prep`, on top of `a2ba716`). manifest version `2.5`.
-`npm test` → **141 pass / 1 skipped** (the skip is the live-Anki smoke, which
-runs only when Anki is up) across 20 test files.
-`bash tools/package.sh` → `dist/tabdeck-v2.5.zip`.
+Everything through alpha prep is **merged to `main`** and released as tag
+`v2.6` (2026-07-27); `phase3-alpha-prep` is folded in. manifest version `2.6`.
+`npm test` → **142 pass / 1 skipped** (the skip is the live-Anki smoke, which
+runs only when Anki is up) across 19 test files.
+`bash tools/package.sh` → `dist/tabdeck-v2.6.zip`.
 
 Current goal is an **alpha**: hand the unpacked zip to strangers via a Reddit
 post and collect reports (`docs/ALPHA.md`). Renderer QA no longer gates the
@@ -264,8 +264,8 @@ Chronological. Each has automated tests unless noted.
 ## 8. Commands
 
 ```bash
-npm test                 # 131 pass / 1 skipped, node:test, no deps
-bash tools/package.sh    # → dist/…v2.5.zip from an explicit allowlist
+npm test                 # 142 pass / 1 skipped, node:test, no deps
+bash tools/package.sh    # → dist/…v2.6.zip from an explicit allowlist
 node --check <file>      # classic scripts aren't covered by npm test
 ```
 Headless visual checks (used throughout): copy the page + its scripts to a
