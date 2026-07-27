@@ -46,12 +46,33 @@ unactionable.
       the path with mileage. The matrix now decides whether v2 can ever become
       the default, not whether you can post. (This line used to say v2 was the
       default and blocked the alpha; it was stale. See HANDOFF.md §6.2.)
-- [ ] Manual checklists in `docs/TESTING.md` that have never been run:
-      onboarding, disclosure/reset/badge, shell port, orphan teardown,
-      QA batches 2-3, diagnostics, answer to next-card, undo, v2 sandbox parity.
+- [x] ~~Tier-1 manual checklists~~ (2026-07-27): onboarding/fresh-install,
+      orphan teardown, diagnostics, disclosure gate. These four were run first
+      because a failure in any of them poisons the beta rather than merely
+      annoying someone — first five minutes, every-update code path, the whole
+      feedback channel, and the safety claim respectively.
+- [ ] Tier-2 checklists, still unrun: QA batches 2–3, card display + sizing,
+      answer → next-card, shell port, v2 sandbox parity. Good use of the Web
+      Store review window.
 - [x] The three values above are filled; links work from the popup.
-- [ ] Fresh-install rehearsal: remove + re-add the unpacked extension, walk the
-      onboarding wizard as a stranger would, with Anki closed for the first run.
+
+## 3a. Distribution (decided 2026-07-27)
+
+Public GitHub repo: **https://github.com/aeciprocus/tabdeck** — source is the
+trust anchor for a tool that asks for `<all_urls>` and can cover the screen.
+Issues are **off** on purpose; the Google Form stays the single channel.
+
+Chrome Web Store: **submitted for review 2026-07-27**, item ID
+`mmhmbmakpggachhpgjiolooachhghmog`, visibility **Unlisted** (link-only, same
+review and policy bar as public). Expect the slow lane — new developer, new
+item, `<all_urls>`, and `unsafe-eval` in the sandbox CSP all trigger deeper
+review. Google says to contact support past three weeks.
+
+**Do not upload a new version while the review is pending** unless it fixes
+something disqualifying: it restarts the queue. The corollary is that the
+submitted build is frozen, so a showstopper found during the wait is expensive
+— which is the argument for a small quiet beta rather than spending the r/Anki
+thread now (§4).
 
 ## 4. In the Reddit post
 
