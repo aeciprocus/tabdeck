@@ -26,7 +26,7 @@ the 3-day lock now freezes profile edits too. Phase 4/5 prep ✅
 2026-07-18: IO screenshot
 handoff → storage.session with 8 MB cap + OffscreenCanvas shrink (unblocks the
 unlimitedStorage drop at cutover), unbound `show-card-now` command,
-minimum_chrome_version 112, docs/PRIVACY.md + docs/STORE_LISTING.md drafted
+minimum_chrome_version 112, PRIVACY.md + docs/STORE_LISTING.md drafted
 (placeholders: support email, privacy URL, screenshots).
 
 ## Product decisions (fixed)

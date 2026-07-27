@@ -12,8 +12,8 @@ decisions/assets still needed from Christian.
   > Review and create Anki flashcards on any page via your local AnkiConnect,
   > with focus lockdown, schedules, and site gates.
 - **Category:** Productivity → Education
-- [x] Support email: `tabdeckanki@gmail.com` (also referenced by docs/PRIVACY.md)
-- [x] Privacy-policy URL: https://gist.github.com/aeciprocus/57fd487724e3df8adf33a24529ae4df3
+- [x] Support email: `tabdeckanki@gmail.com` (also referenced by PRIVACY.md)
+- [x] Privacy-policy URL: https://github.com/aeciprocus/tabdeck/blob/main/PRIVACY.md
 
 Both ☐ values also live in code, in **`shared/support.js`** (`Support.EMAIL`,
 `Support.PRIVACY_URL`, plus `Support.BUG_REPORT_URL` for the in-popup "Report a
@@ -23,10 +23,31 @@ filled the popup simply hides the links rather than shipping dead ones.
 
 ## Single-purpose statement (privacy tab)
 
-> Review and create Anki flashcards from the browser by connecting to the
-> user's own local Anki app through the AnkiConnect add-on. Card overlays,
-> focus lockdown, schedules, site gates, and image-occlusion creation are all
-> surfaces of that one purpose.
+The one purpose is **getting the user's Anki reviews done in the browser**.
+Every feature below is written as *instrumental* to that, never as a co-equal
+feature — a reviewer who reads the list as "flashcards **and** website
+blocking" is the most likely non-permission rejection, so each bullet
+terminates in a review.
+
+> **Purpose: complete the user's own Anki flashcard reviews in the browser.**
+>
+> The extension connects to the user's own Anki app through the AnkiConnect
+> add-on and shows their real due cards on the page they are already looking
+> at. Anki itself does all scheduling and grading; this extension is a review
+> surface for it.
+>
+> Every other feature exists only to serve that purpose:
+>
+> - Passive overlays and review timers decide **when** a due card is shown.
+> - Focus mode, the weekly schedule, and site gates decide **under what
+>   conditions** the user is prompted to review. These are review prompts the
+>   user configures for themselves and consents to in advance — not a website
+>   blocker. They surface due cards and clear as soon as the user's own review
+>   quota is met, and Emergency Unlock is always available.
+> - Card creation, including image occlusion, adds material to the same
+>   collection that is then reviewed.
+>
+> There is no functionality unrelated to reviewing an Anki collection.
 
 ## Full description (draft)
 
@@ -94,6 +115,11 @@ filled the popup simply hides the links rather than shipping dead ones.
 >   is never injected into web pages.
 > - The content script (~200 lines, readable in one sitting) only mounts and
 >   positions the overlay iframe; card data never enters page context.
+> - Single purpose: everything here is a review surface for the user's own
+>   Anki collection. The focus/schedule/site-gate features are not a website
+>   blocker sold alongside a flashcard app — they are review prompts whose
+>   only exit condition is completing due cards, so they exist solely to get
+>   reviews done.
 > - Focus/lockdown is a self-commitment tool: an explicit disclosure +
 >   consent page must be accepted before anything can lock; Emergency Unlock
 >   is permanent UI; uninstalling always works. Not marketed for parental

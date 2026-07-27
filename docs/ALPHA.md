@@ -14,10 +14,10 @@ exists, so nothing dead shipped in the meantime.
 |---|---|---|
 | `Support.EMAIL` | The dedicated support address (not a personal inbox: it goes in a public listing and gets scraped) | `tabdeckanki@gmail.com` |
 | `Support.BUG_REPORT_URL` | The Google Form's public "send" link | [forms.gle/v5PjSbbzqMCqbeU77](https://forms.gle/v5PjSbbzqMCqbeU77), verified live against `docs/BUG_REPORT_FORM.md`'s spec: 6 questions, correct types/required flags, no auto-injected email field, no file-upload question, no sign-in wall |
-| `Support.PRIVACY_URL` | Hosted copy of `docs/PRIVACY.md` | [gist](https://gist.github.com/aeciprocus/57fd487724e3df8adf33a24529ae4df3) |
+| `Support.PRIVACY_URL` | Hosted copy of `PRIVACY.md` | [in the public repo](https://github.com/aeciprocus/tabdeck/blob/main/PRIVACY.md) — **live once the repo is pushed**; a gist was used before and was replaced so the policy visibly belongs to the project |
 
 Mirror `EMAIL` and `PRIVACY_URL` into `docs/STORE_LISTING.md` and the contact
-line of `docs/PRIVACY.md` at the same time: the store listing, the policy, and
+line of `PRIVACY.md` at the same time: the store listing, the policy, and
 the extension UI must show the same address.
 
 ## 2. Google Form: build spec

@@ -4,10 +4,10 @@
 // <script> for popup.html / setup.html / disclosure.html, side-effect import for
 // the worker. Attaches `Support` to globalThis; must not use `export`.
 //
-// ☐ TO FILL BEFORE ANY PUBLIC RELEASE. These same two values are the open ☐
-// items in docs/STORE_LISTING.md ("Support email", "Privacy-policy URL") and the
-// placeholder in docs/PRIVACY.md — the Chrome Web Store listing and this file
-// must agree, so change them here and mirror into those docs.
+// All three values are filled (2026-07-27). They are mirrored in
+// docs/STORE_LISTING.md ("Support email", "Privacy-policy URL") and in the
+// contact line of PRIVACY.md — the Chrome Web Store listing, the policy, and
+// this file must all agree, so change them here and mirror into those docs.
 //
 // Every consumer degrades gracefully on an empty string: the UI hides the link
 // rather than shipping a dead one. Nothing here is ever contacted automatically
@@ -19,9 +19,11 @@
         // policy, where it will be scraped.
         EMAIL: 'tabdeckanki@gmail.com',
 
-        // Hosted, publicly reachable copy of docs/PRIVACY.md. The Web Store
-        // requires a URL, not a file — GitHub Pages or a gist both qualify.
-        PRIVACY_URL: 'https://gist.github.com/aeciprocus/57fd487724e3df8adf33a24529ae4df3',
+        // Hosted, publicly reachable copy of PRIVACY.md. The Web Store requires
+        // a URL, not a file. This points at the file in the public repo rather
+        // than a gist on purpose: a reviewer (or a redditor) can see it belongs
+        // to this project, and it updates in the same commit as the source.
+        PRIVACY_URL: 'https://github.com/aeciprocus/tabdeck/blob/main/PRIVACY.md',
 
         // Where "Report a bug" goes — for the alpha this is the Google Form
         // (no account needed, structured answers, and a textarea the tester can

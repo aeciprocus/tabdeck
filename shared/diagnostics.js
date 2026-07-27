@@ -11,7 +11,7 @@
 // whether it answered. A diagnostics tool that needs a healthy worker cannot
 // report the bug class that matters most.
 //
-// PRIVACY CONTRACT (docs/PRIVACY.md — the extension collects nothing; this
+// PRIVACY CONTRACT (PRIVACY.md — the extension collects nothing; this
 // report is generated locally and pasted by the user, so it must be safe to
 // paste in public). The report carries NO:
 //   - page/browsing URLs, and no white/blacklist entries (counts only)

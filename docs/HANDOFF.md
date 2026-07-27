@@ -129,7 +129,7 @@ Chronological. Each has automated tests unless noted.
 4. **Phase 4/5 prep** — IO screenshot handoff moved to `chrome.storage.session`
    with an 8 MB cap + OffscreenCanvas downscale (unblocks dropping
    `unlimitedStorage` at cutover), unbound `show-card-now` command,
-   `docs/PRIVACY.md`, `docs/STORE_LISTING.md` (paste-ready permission
+   `PRIVACY.md`, `docs/STORE_LISTING.md` (paste-ready permission
    justifications; ☐ items need the user).
 5. **Orphan fail-open** — reloading/updating the extension used to leave a
    zombie lockdown overlay that even blocked F5. `content.js` now detects the
@@ -165,7 +165,7 @@ Chronological. Each has automated tests unless noted.
    Settings → Maintenance. `shared/support.js` holds the ☐ contact constants;
    links render only when filled. Privacy contract (report carries no deck
    names, card content, list entries, URLs, or API key) is enforced by
-   `tests/diagnostics.test.mjs` and documented in `docs/PRIVACY.md`.
+   `tests/diagnostics.test.mjs` and documented in `PRIVACY.md`.
 
 ## 5. Design decisions worth not re-litigating
 
@@ -203,7 +203,7 @@ Chronological. Each has automated tests unless noted.
    `<name> for Anki` pattern satisfies both — it reads third-party while
    keeping "Anki" for store search. Avoid "Chrome" in the name (Google brand
    guidelines). Rename touches: `manifest.json` name, popup `<title>`,
-   `docs/STORE_LISTING.md`, `docs/PRIVACY.md`, setup/disclosure page titles.
+   `docs/STORE_LISTING.md`, `PRIVACY.md`, setup/disclosure page titles.
 1. **Commit the 56 files.** Suggested split: (a) onboarding+connection,
    (b) Phase 3, (c) Phase 4/5 prep + orphan fix, (d) QA batches 2–3,
    (e) alpha prep (diagnostics, renderer setting, card sizing).
