@@ -10,6 +10,8 @@ cd "$ROOT"
 # Runtime files only. Anything not listed here does not ship.
 INCLUDE=(
   manifest.json
+  LICENSE
+  THIRD_PARTY_NOTICES.md
   background
   shared
   overlay

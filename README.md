@@ -98,3 +98,22 @@ local config never ship. It refuses to package a build that doesn't parse.
 **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) is the source of truth** for
 the design: a sandboxed two-frame card renderer, an atomic session state
 machine, and a decomposed service worker. Release versions are git tags.
+
+## License
+
+Copyright (C) 2026 Christian. TabDeck is free software, licensed under the
+[GNU Affero General Public License v3.0 or later](LICENSE). The source is
+this repository.
+
+## Terms
+
+TabDeck is free and provided as is, without warranty of any kind. It changes
+your Anki collection when you ask it to (rating, editing, suspending and
+deleting cards), so keep backups. To the extent the law allows, the author is
+not liable for data loss or other damages from using it. It is a study aid,
+not medical or professional advice.
+
+TabDeck is an independent project. It is not affiliated with or endorsed by
+Ankitects Pty Ltd (Anki), the AnkiConnect add-on, AnKing, AnkiHub, or Google.
+Anki is a trademark of Ankitects Pty Ltd. Bundled third-party software is
+listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

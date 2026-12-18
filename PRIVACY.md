@@ -1,6 +1,6 @@
 # TabDeck Privacy Policy
 
-_Last updated: 2026-07-18_
+_Last updated: 2026-12-17_
 
 ## The short version
 
@@ -36,7 +36,14 @@ this extension.)
    one image so you can mask it. The image goes straight into your local Anki
    collection and nowhere else.
 
-That is the complete list.
+3. **Remote files your own cards point to:** if a card in your collection
+   references an image, font, or audio file by web address, your browser
+   loads it from that address when the card is shown, exactly as Anki itself
+   would. The extension adds nothing to that request.
+
+That is the complete list. Scripts inside card templates (optional "Full deck
+support" display) run in a sandbox that is blocked from making network
+requests of their own.
 
 ## What the extension can see, and what it does with it
 
@@ -46,9 +53,10 @@ read, record, or transmit page content, browsing history, or keystrokes.
 URL hostnames are compared **locally** against the whitelist/blacklist you
 wrote, solely to decide whether a focus overlay should appear.
 
-Card content is rendered in an isolated, sandboxed frame; it is never
-injected into the web page itself, so pages you visit cannot read your cards
-either.
+Cards are drawn in an isolated container (a closed shadow root, or a sandboxed
+frame with "Full deck support" on) that scripts on the page you are visiting
+cannot read or operate. Card HTML is stripped of scripts, forms, and event
+handlers before it is shown.
 
 ## "Copy diagnostics" (bug reports)
 
@@ -71,6 +79,16 @@ configure and consent to before they can first engage. They are overlays, not
 system-level blocks: Emergency Unlock is always available, and disabling or
 uninstalling the extension always ends them immediately. They monitor nothing
 and report to no one.
+
+## Limited use
+
+TabDeck's use of information it can access follows the
+[Chrome Web Store User Data Policy](https://developer.chrome.com/docs/webstore/program-policies/user-data-faq),
+including the Limited Use requirements. Nothing is sold, shared, or used for
+advertising, and nothing leaves your device.
+
+If you send a bug report, what you submit is stored in Google Forms or Gmail
+and used only to fix the bug.
 
 ## Changes & contact
 
