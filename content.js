@@ -2024,8 +2024,8 @@
             e.preventDefault();
             e.stopPropagation();
             const ok = confirm(
-                'Skip this Focus session?\n\nThe next session will be 2× the cards, '
-                + 'and skipping is disabled until you complete it.');
+                "Skip this session?\n\nThe next one is 2× the cards, "
+                + "and you can't skip again until it's done.");
             if (!ok) return;
             btn.disabled = true;
             chrome.runtime.sendMessage({ type: 'EMERGENCY_UNLOCK' }).catch(() => {});

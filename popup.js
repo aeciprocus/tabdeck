@@ -411,7 +411,7 @@ document.addEventListener('DOMContentLoaded', () => {
         statusDot.className = isRunning ? 'status-dot running' : 'status-dot';
 
         if (isRunning) {
-            statusText.textContent = isLockdownMode ? "Focus Mode" : "Passive Mode";
+            statusText.textContent = isLockdownMode ? "Focus on" : "Passive on";
             timerMinutes.disabled = true;
             timerSeconds.disabled = true;
 
@@ -558,7 +558,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (lockdownActive) {
                 scheduleNudged = false;
                 statusText.textContent = "Card on screen";
-                statusText.title = "A session is active. Finish the cards on screen.";
+                statusText.title = "Finish the cards on screen.";
                 statusDot.className = 'status-dot';
                 statusDot.style.backgroundColor = "#FF9800"; // Orange
                 return;
@@ -599,7 +599,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 // alarm was armed). Don't leave stale "Focus Mode" on screen; show
                 // that we're re-arming and nudge the background to reconcile now
                 // rather than waiting up to a minute for its heartbeat.
-                statusText.textContent = "Focus Mode: starting…";
+                statusText.textContent = "Focus starting…";
                 statusDot.className = 'status-dot running';
                 statusDot.style.backgroundColor = "#4CAF50";
                 if (!scheduleNudged) {
@@ -782,7 +782,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const resetStateBtn = document.getElementById('reset-state-btn');
     if (resetStateBtn) {
         resetStateBtn.addEventListener('click', () => {
-            if (!confirm("Reset extension state?\n\nClears any stuck session and removes the card overlay everywhere. Settings, decks, schedule, and any 2× skip debt are kept.")) return;
+            if (!confirm("Reset the session?\n\nClears a stuck session and removes the card overlay. Settings, schedule and skip debt stay.")) return;
             chrome.runtime.sendMessage({ type: 'RESET_SESSION_STATE' }, () => {
                 updateUIState(false, false);
                 setTimeout(startLiveStatusUpdates, 200);
@@ -1065,10 +1065,10 @@ document.addEventListener('DOMContentLoaded', () => {
         // again. This is what stops chained skips.
         const { lockdownDebt } = await chrome.storage.local.get('lockdownDebt');
         if (lockdownDebt) {
-            statusText.textContent = "No skip available. Finish your penalty session first.";
+            statusText.textContent = "No skip left. Finish the 2× session first.";
             return;
         }
-        if (confirm("Skip this Focus session?\n\nThe next session will be 2× the cards, and skipping is disabled until you complete it.")) {
+        if (confirm("Skip this session?\n\nThe next one is 2× the cards, and you can't skip again until it's done.")) {
             // Hand off to the background: it sets the debt, removes the overlay,
             // and (under a locked schedule) grants a reprieve until the current
             // block ends so the schedule doesn't instantly re-lock.
@@ -1140,7 +1140,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 note: { deckName: deck, modelName: model, fields: fields, tags: tagsInput.value.split(/\s+/).filter(Boolean) }
             });
             AnkiClient.noteResult(true);
-            setAddStatus(`Added to "${deck}" ✓`, true);
+            setAddStatus(`Added to "${deck}".`, true);
             document.querySelectorAll('.editable-field').forEach(el => el.innerHTML = '');
         } catch (error) {
             if (error.kind === 'api-error') {
@@ -1315,7 +1315,7 @@ document.addEventListener('DOMContentLoaded', () => {
             persistTimer = setTimeout(() => {
                 chrome.storage.local.set({ focusSchedule: draft }, () => {
                     chrome.runtime.sendMessage({ type: 'SCHEDULE_UPDATED' });
-                    if (statusEl) statusEl.textContent = 'Saved ✓';
+                    if (statusEl) statusEl.textContent = 'Saved';
                 });
                 // A painted grid saves fine pre-consent but won't engage
                 // (background gate); surface the disclosure once.
@@ -1450,11 +1450,11 @@ document.addEventListener('DOMContentLoaded', () => {
             gridEl.style.opacity = editable ? '' : '0.6';
             if (lockStatusEl) {
                 if (frozen) {
-                    lockStatusEl.textContent = `Locked until ${new Date(lockedUntil).toLocaleString()}: grid and modes are frozen; you can't edit blocks away, change a mode's quota, or unlock early.`;
+                    lockStatusEl.textContent = `Locked until ${new Date(lockedUntil).toLocaleString()}. The schedule and its modes can't be changed.`;
                 } else if (locked) {
-                    lockStatusEl.textContent = 'Active. Untick to deactivate or you can edit and save to re-lock for 3 days.';
+                    lockStatusEl.textContent = 'Locked. The 3 days have passed, so you can untick or edit. Saving an edit locks it again.';
                 } else {
-                    lockStatusEl.textContent = 'Off: filled blocks still hold Focus (Emergency Unlock to bail). Lock to also freeze the grid for 3 days.';
+                    lockStatusEl.textContent = 'Filled blocks run Focus either way. Locking also stops you editing them for 3 days.';
                 }
             }
         }
@@ -1594,7 +1594,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 renderProfileBar();
                 render();       // chips + any cells using this profile's color
                 closeEditor();
-                if (statusEl) statusEl.textContent = 'Saved ✓';
+                if (statusEl) statusEl.textContent = 'Saved';
             });
         });
         document.getElementById('pe-delete')?.addEventListener('click', () => {
@@ -1626,7 +1626,7 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             chrome.storage.local.set(updates, () => {
                 chrome.runtime.sendMessage({ type: 'SCHEDULE_UPDATED' });
-                if (statusEl) statusEl.textContent = 'Saved ✓';
+                if (statusEl) statusEl.textContent = 'Saved';
                 refreshLockUI();
             });
         });
@@ -1635,8 +1635,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (!(await ensureFocusDisclosure())) { lockCheckbox.checked = false; return; }
                 const ok = confirm(
                     `Lock this schedule for ${LOCK_DAYS} days?\n\n` +
-                    `Filled blocks already hold Focus (Emergency Unlock is the only bail). ` +
-                    `Locking additionally freezes the grid: you can't edit blocks away or un-lock for ${LOCK_DAYS} days.`
+                    `You won't be able to edit the schedule, change a mode, or unlock early.`
                 );
                 if (!ok) { lockCheckbox.checked = false; return; }
                 lockedUntil = Date.now() + LOCK_DAYS * 24 * 60 * 60 * 1000;

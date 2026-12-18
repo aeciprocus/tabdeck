@@ -428,7 +428,7 @@
         <div class="nav-tab" id="nav-add" role="tab" tabindex="0">Create</div>
         <div class="nav-tab" id="nav-settings" role="tab" tabindex="0">Settings</div>
         <div class="nav-tab" id="nav-help" role="tab" tabindex="0">Help</div>
-        <button id="theme-toggle" title="Toggle Dark Mode">☾</button>
+        <button id="theme-toggle" title="Toggle dark mode">☾</button>
     </div>
 
     <div id="tab-passive" class="tab-content active">
@@ -449,17 +449,16 @@
         </div>
 
         <div style="margin-top: 24px;">
-            <button id="start-passive-btn" class="btn btn-primary">Start Session</button>
-            <button id="stop-timer-btn" class="btn btn-danger" style="display:none;">Stop Session</button>
-            <button id="show-card-now-btn" class="btn">Show One Card</button>
+            <button id="start-passive-btn" class="btn btn-primary">Start</button>
+            <button id="stop-timer-btn" class="btn btn-danger" style="display:none;">Stop</button>
+            <button id="show-card-now-btn" class="btn">Show a card now</button>
         </div>
     </div>
 
     <div id="tab-lockdown" class="tab-content">
-        <h2>Quota & Timing</h2>
+        <h2>Session</h2>
         <div class="help-muted" style="font-size:11px; color: var(--text-secondary); margin: -4px 0 6px 0;">
-            Focus Mode locks your browser until you answer a set number of Anki Cards. Scheduled blocks use their own
-            <b>Study mode</b> (Schedule tab).
+            Covers the page until you answer your cards, then gives you a break.
         </div>
         <div class="timer-row" style="margin-bottom: 8px;">
             <div class="timer-group">
@@ -487,22 +486,20 @@
         </div>
 
         <div style="margin-top: 20px;">
-            <button id="start-lockdown-btn" class="btn btn-primary">Start Focus Mode</button>
-            <button id="stop-lockdown-btn" class="btn btn-danger" style="display:none;">Stop Focus Mode</button>
+            <button id="start-lockdown-btn" class="btn btn-primary">Start Focus</button>
+            <button id="stop-lockdown-btn" class="btn btn-danger" style="display:none;">Stop Focus</button>
             <button id="emergency-unlock-btn" class="btn" style="color:var(--text-secondary); border:none;">Emergency Unlock</button>
         </div>
     </div>
 
     <div id="tab-calendar" class="tab-content">
-        <h2>Focus Schedule</h2>
+        <h2>Schedule</h2>
         <p style="font-size:12px; color:var(--text-secondary); margin:-4px 0 10px;">
-            Paint when Focus mode runs: <b>filled = study block</b>, empty = free.
-            Click-drag to paint; click a day or time label to fill a whole column or row.
+            Paint the hours Focus should run. Drag to fill; click a day or a time to fill its whole column or row.
         </p>
-        <h2>Study Modes</h2>
+        <h2>Study modes</h2>
         <div class="help-muted" style="font-size:11px; color: var(--text-secondary); margin: -4px 0 6px 0;">
-            Each mode has a quota + break length. Pick one, then paint the times it should run.
-            Painting a block with its own mode again clears it.
+            A mode sets cards per session and break length. Select one, then paint with it. Painting over the same mode clears it.
         </div>
         <div id="profile-bar"></div>
         <div style="display:flex; gap:8px; margin-top:6px;">
@@ -515,15 +512,15 @@
             <div class="timer-row">
                 <div class="timer-group">
                     <input type="number" id="pe-cards" min="1" value="10">
-                    <div class="timer-label">CARDS</div>
+                    <div class="timer-label">Cards</div>
                 </div>
                 <div class="timer-group">
                     <input type="number" id="pe-min" min="0" value="5">
-                    <div class="timer-label">BREAK (MIN)</div>
+                    <div class="timer-label">Break, minutes</div>
                 </div>
                 <div class="timer-group">
                     <input type="number" id="pe-sec" min="0" max="59" value="0">
-                    <div class="timer-label">BREAK (SEC)</div>
+                    <div class="timer-label">Break, seconds</div>
                 </div>
             </div>
             <div id="pe-colors" style="display:flex; gap:6px; margin:6px 0 10px;"></div>
@@ -574,10 +571,10 @@
             <span>Show tags under the card</span>
         </label>
 
-        <h2>Focus Mode</h2>
+        <h2>Focus</h2>
         <label class="checkbox-row">
             <input type="checkbox" id="always-on-checkbox">
-            <span>Auto-start with browser</span>
+            <span>Start when the browser opens</span>
         </label>
         <label class="checkbox-row">
             <input type="checkbox" id="auto-resume-checkbox">
@@ -586,26 +583,26 @@
         <div class="timer-row" style="margin-top: 4px;">
             <div class="timer-group" style="max-width: 50%;">
                 <input type="number" id="auto-resume-delay" value="30" min="1">
-                <div class="timer-label">RESUME DELAY (MIN)</div>
+                <div class="timer-label">Resume delay, minutes</div>
             </div>
         </div>
         <label class="checkbox-row">
             <input type="checkbox" id="chime-checkbox" checked>
-            <span>Play a chime when a session completes</span>
+            <span>Chime when a session ends</span>
         </label>
 
         <h2>Connection</h2>
         <div class="timer-row" style="margin-top: 4px;">
             <div class="timer-group" style="max-width: 50%;">
                 <input type="number" id="anki-port-input" placeholder="8765" min="1" max="65535">
-                <div class="timer-label">ANKICONNECT PORT</div>
+                <div class="timer-label">AnkiConnect port</div>
             </div>
         </div>
         <input type="password" id="anki-key-input" placeholder="API key (only if AnkiConnect's config sets one)" autocomplete="off"
                style="width:100%; box-sizing:border-box; padding:6px 8px; border:1px solid var(--border); border-radius:var(--radius); font-size:13px; background:transparent; color:var(--text); margin-bottom:8px;">
         <button id="open-setup-btn" class="btn">Open connection setup…</button>
 
-        <h2 style="display:flex; justify-content:space-between; align-items:center;"><span>Whitelist (Focus exemptions)</span>
+        <h2 style="display:flex; justify-content:space-between; align-items:center;"><span>Whitelist</span>
             <button id="wl-add-current" class="btn" style="width:auto; margin:0; padding:2px 8px; font-size:11px;">+ current site</button></h2>
         <div class="help-muted" style="font-size:11px; color: var(--text-secondary); margin: -4px 0 6px 0;">
             Sites Focus never locks. One domain per line, for example <code>docs.google.com</code>. Subdomains are included.
@@ -614,7 +611,7 @@
             style="width:100%; box-sizing:border-box; padding:6px 8px; border:1px solid var(--border); border-radius:var(--radius); font:13px ui-monospace,Menlo,monospace; background:transparent; color:var(--text); resize:vertical;"
             placeholder="github.com&#10;stackoverflow.com"></textarea>
 
-        <h2 style="display:flex; justify-content:space-between; align-items:center;"><span>Blacklist (Gate behind cards)</span>
+        <h2 style="display:flex; justify-content:space-between; align-items:center;"><span>Blacklist</span>
             <button id="bl-add-current" class="btn" style="width:auto; margin:0; padding:2px 8px; font-size:11px;">+ current site</button></h2>
         <div class="help-muted" style="font-size:11px; color: var(--text-secondary); margin: -4px 0 6px 0;">
             Sites that cost cards to open. One per line: <code>domain&nbsp;cards&nbsp;minutes</code>. <code>youtube.com 5 30</code> means 5 cards unlock YouTube for 30 minutes.
@@ -624,23 +621,23 @@
             placeholder="youtube.com 5 30&#10;twitter.com 3 15"></textarea>
 
         <h2>Maintenance</h2>
-        <button id="reset-state-btn" class="btn btn-danger">Reset extension state…</button>
+        <button id="reset-state-btn" class="btn btn-danger">Reset session…</button>
         <div style="font-size:11px; color:var(--text-secondary); margin-top:4px;">
-            Clears a stuck session and removes the overlay everywhere. Settings and skip debt are kept.
+            Clears a stuck session and removes the card overlay. Settings and skip debt stay.
         </div>
     </div>
 
     <div id="tab-help" class="tab-content">
         <div class="help-section">
-            <h2>Quick Start</h2>
-            <p class="muted">Anki must be running with the <b>AnkiConnect</b> add-on installed (default = port 8765).</p>
+            <h2>Quick start</h2>
+            <p class="muted">Anki must be open with the <b>AnkiConnect</b> add-on installed.</p>
             <p>1. Pick a deck on the <b>Passive</b> or <b>Focus</b> tab.</p>
             <p>2. Set an interval or quota, then start the session.</p>
-            <p>3. Cards float over the page until you answer them.</p>
+            <p>3. Cards appear over the page until you answer them.</p>
         </div>
 
         <div class="help-section">
-            <h2>Keyboard Shortcuts</h2>
+            <h2>Keyboard shortcuts</h2>
             <div class="kbd-row"><span><span class="kbd">Space</span> / <span class="kbd">↵</span></span><span>Show Answer → then Good (3)</span></div>
             <div class="kbd-row"><span><span class="kbd">1</span> <span class="kbd">2</span> <span class="kbd">3</span> <span class="kbd">4</span></span><span>Again / Hard / Good / Easy</span></div>
             <div class="kbd-row"><span><span class="kbd">N</span></span><span>Reveal next cloze</span></div>
@@ -648,19 +645,19 @@
             <div class="kbd-row"><span><span class="kbd">,</span></span><span>Hide / un-hide all clozes</span></div>
             <div class="kbd-row"><span><span class="kbd">R</span></span><span>Replay card audio</span></div>
             <div class="kbd-row"><span><span class="kbd">E</span></span><span>Edit this card's fields</span></div>
-            <div class="kbd-row"><span><span class="kbd">⌘/Ctrl Z</span></span><span>Undo last answer (gives the quota point back)</span></div>
+            <div class="kbd-row"><span><span class="kbd">⌘/Ctrl Z</span></span><span>Undo last answer</span></div>
         </div>
 
         <div class="help-section">
             <h2>Modes</h2>
-            <p><b>Passive:</b> Cards pop up on a timer. Close to dismiss; resume any time.</p>
-            <p><b>Focus:</b> Fullscreen lockdown until you finish the card quota. One 15-second break per session (Pause button).</p>
-            <p><b>Create:</b> Add a new note (or an Image Occlusion card) without leaving the page.</p>
+            <p><b>Passive:</b> A card appears on a timer. Close it to skip.</p>
+            <p><b>Focus:</b> The page is covered until you finish your cards. One 15-second pause per session.</p>
+            <p><b>Create:</b> Add a note or an Image Occlusion card from any page.</p>
         </div>
 
         <div class="help-section">
-            <h2>What's Supported</h2>
-            <p class="muted">LaTeX (<code>\(...\)</code>, <code>\[...\]</code>, <code>[$]…[/$]</code>, <code>&lt;anki-mathjax&gt;</code>), card audio (auto-play + buttons), type-in-the-answer cards with Anki-style diff, image occlusion review (Reveal Answer / Reveal All) and creation (right-click an image), in-session field editing (Edit, bottom-left of the card), and an optional tag strip (see Settings). Decks whose templates run JavaScript need <b>Card display → Full deck support</b>.</p>
+            <h2>What's supported</h2>
+            <p class="muted">Math (LaTeX), audio, type-in answers, cloze one-by-one, image occlusion, and editing a card's fields. Decks whose templates run JavaScript need <b>Settings → Full deck support</b>.</p>
         </div>
 
         <div class="help-section">
@@ -674,10 +671,10 @@
                 <button id="help-recheck-btn" class="btn" style="width:auto; margin-top:0; padding:4px 10px; font-size:12px;">Re-check</button>
                 <button id="help-open-setup-btn" class="btn" style="width:auto; margin-top:0; padding:4px 10px; font-size:12px;">Open connection setup</button>
             </div>
-            <p class="muted"><b>Connection problems:</b> click the status line at the bottom of this popup, or open the connection setup for step-by-step fixes.</p>
-            <p class="muted"><b>No cards appear:</b> press <i>Show One Card</i> on Passive, or pick a deck that has dues.</p>
-            <p class="muted"><b>Equations not rendering:</b> math is rendered with bundled KaTeX. Reload the extension if you just updated.</p>
-            <p class="muted"><b>Security software</b> can block Anki's local server. Allow Anki if your firewall asks.</p>
+            <p class="muted"><b>Connection problems:</b> click the status line at the bottom, or open connection setup.</p>
+            <p class="muted"><b>No cards:</b> pick a deck with cards due, or press <i>Show a card now</i>.</p>
+            <p class="muted"><b>Math not rendering:</b> reload the extension.</p>
+            <p class="muted"><b>Firewalls</b> can block Anki's local server. Allow Anki if asked.</p>
         </div>
 
         <div class="help-section">
@@ -686,11 +683,7 @@
             <button id="report-bug-btn" class="btn btn-primary" style="margin-top:2px; display:none;">Report a bug</button>
             <button class="btn" data-copy-diagnostics style="margin-top:6px;">Copy diagnostics only</button>
             <div style="font-size:11px; color:var(--text-secondary); margin:4px 0 8px;">
-                "Report a bug" copies a technical summary to your clipboard and opens
-                the report form; paste it in. It describes the extension's state
-                (versions, connection, session, recent errors) and contains no card
-                content, deck names, or browsing history. Nothing is sent
-                automatically; you choose what to paste.
+                Report a bug copies a technical summary and opens the report form. It holds versions, connection state and recent errors. It has no card content, deck names or browsing history, and nothing is sent automatically.
             </div>
             <div id="about-links" style="font-size:12px;"></div>
         </div>
@@ -700,11 +693,11 @@
         <div class="timer-row" style="margin-bottom: 12px;">
             <div class="timer-group">
                 <select id="model-selector" style="margin-bottom: 0;"><option>Loading Models...</option></select>
-                <div class="timer-label">TYPE</div>
+                <div class="timer-label">Type</div>
             </div>
             <div class="timer-group">
                 <select id="create-deck-selector" style="margin-bottom: 0;"><option>Loading...</option></select>
-                <div class="timer-label">DECK</div>
+                <div class="timer-label">Deck</div>
             </div>
         </div>
         
@@ -731,8 +724,7 @@
         <button id="io-screenshot-btn" class="btn">Occlude a screenshot of this page</button>
         <button id="io-editor-btn" class="btn">Open Image Occlusion editor</button>
         <div style="font-size:11px; color:var(--text-secondary); margin-top:6px;">
-            Tip: you can also right-click any image on a page →
-            "Anki: Image Occlusion from this image".
+            Or right-click any image on a page and choose "Anki: Image Occlusion from this image".
         </div>
     </div>
 
@@ -747,11 +739,11 @@
             <span class="count-pill count-review" id="footer-review">·</span>
         </div>
         <div style="display:flex; align-items:center;">
-             <button id="footer-version" title="Version: click for bug reporting"
+             <button id="footer-version" title="Report a bug"
                      style="background:none; border:none; padding:0 2px; font-size:10px;
                             color:var(--text-secondary); cursor:pointer; font-variant-numeric:tabular-nums;"></button>
              <button id="sync-btn" title="Sync Anki">↻</button>
-             <div id="daily-stats" style="font-weight:600; font-size:12px; margin-left:8px; cursor:default;" title="Cards finished today (resets 4AM)">
+             <div id="daily-stats" style="font-weight:600; font-size:12px; margin-left:8px; cursor:default;" title="Cards reviewed today (resets at 4 AM)">
                 0 today
              </div>
         </div>

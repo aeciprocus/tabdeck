@@ -511,7 +511,7 @@
     moreMenu.addEventListener('click', (e) => e.stopPropagation());
     document.addEventListener('click', () => { moreMenu.hidden = true; });
     unlockBtn.addEventListener('click', () => {
-        if (confirm('Skip this Focus session?\n\nThe next session will be 2× the cards, and skipping is disabled until you complete it.')) {
+        if (confirm("Skip this session?\n\nThe next one is 2× the cards, and you can't skip again until it's done.")) {
             bg({ type: 'EMERGENCY_UNLOCK' });
         }
     });
@@ -634,7 +634,7 @@
                         status.textContent = 'Save failed, is Anki open?';
                         return;
                     }
-                    status.textContent = 'Saved ✓';
+                    status.textContent = 'Saved';
                     // Background re-fetched the note; pull the updated card.
                     currentCard = null;
                     refresh();
