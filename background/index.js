@@ -50,13 +50,48 @@ chrome.runtime.onInstalled.addListener(async (details) => {
 });
 
 // --- Message router ---
+// The v2 overlay page is web-accessible, so any site can embed it. A shell is
+// only served when it presents the key our own content script registered for
+// that tab — the page can neither read that key nor register one itself.
+const OVERLAY_URL_PREFIX = chrome.runtime.getURL('overlay/');
+const EXTENSION_ORIGIN = chrome.runtime.getURL('');
+const shellKeySlot = (tabId) => `v2ShellKey:${tabId}`;
+
+async function shellAuthorized(sender, key) {
+    if (!sender.tab || typeof key !== 'string' || !key) return false;
+    const slot = shellKeySlot(sender.tab.id);
+    const stored = await chrome.storage.session.get(slot);
+    return stored[slot] === key;
+}
+
+// The "this deck is empty" cache, the recheck backoff and the toast de-dupe
+// exist to quiet background polling. A click from the user always gets a
+// fresh answer from Anki.
+function clearNoCardsMemory() {
+    return chrome.storage.local.remove(
+        ['deckConfirmedEmptyAt', 'lockdownRecheckMisses', 'lastNoCardsToastAt']);
+}
+
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     (async () => {
+        if (request.type === MSG.V2_REGISTER) {
+            const fromContentScript = sender.tab && !(sender.url || '').startsWith(EXTENSION_ORIGIN);
+            if (fromContentScript && typeof request.key === 'string') {
+                await chrome.storage.session.set({ [shellKeySlot(sender.tab.id)]: request.key });
+            }
+            return;
+        }
+        if ((sender.url || '').startsWith(OVERLAY_URL_PREFIX)) {
+            const ok = await shellAuthorized(sender, request.shellKey);
+            if (request.type === MSG.V2_HELLO) { sendResponse({ ok }); return; }
+            if (!ok) { sendResponse({ ok: false, error: 'unauthorized' }); return; }
+        }
         if (request.type === MSG.START_TIMER) {
             // Starting fresh clears any stale in-session flags (this reset used
             // to live in popup.js as a direct storage write — session state is
             // background-owned now).
             await updateSession({ lockdownActive: false, lockdownCardsCompleted: 0 });
+            await clearNoCardsMemory();
             await startReviewTimer();
         }
         else if (request.type === MSG.STOP_TIMER) {
@@ -77,7 +112,10 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         // is dropped instead of rating the wrong card (absent = check skipped,
         // for a not-yet-reloaded content script mid-update).
         else if (request.type === MSG.ANSWER_CARD) await answerCard(request.ease, request.cardId ?? null);
-        else if (request.type === MSG.SHOW_CARD_NOW) await fetchAndShowCard();
+        else if (request.type === MSG.SHOW_CARD_NOW) {
+            await clearNoCardsMemory();
+            await fetchAndShowCard();
+        }
         else if (request.type === MSG.REQUEST_CARD_HERE) await moveCardToTab(sender.tab?.id);
         else if (request.type === MSG.PLAY_AUDIO_IN_BACKGROUND) {
             // Single-file playback (audio button click). Replaces the queue.

@@ -16,6 +16,32 @@
     'use strict';
 
     const mode = (location.hash || '').includes('lockdown') ? 'lockdown' : 'passive';
+
+    // This page is web-accessible, so any site can iframe it. It stays inert
+    // until the content script hands over a key the background confirms was
+    // registered for this tab; every message to the background carries it.
+    let shellKey = null;
+    function bg(message, callback) {
+        const payload = { ...message, shellKey };
+        return callback
+            ? chrome.runtime.sendMessage(payload, callback)
+            : chrome.runtime.sendMessage(payload);
+    }
+    let helloInFlight = false;
+    async function tryInit(key) {
+        if (shellKey || helloInFlight || typeof key !== 'string') return;
+        helloInFlight = true;
+        let resp = null;
+        try { resp = await chrome.runtime.sendMessage({ type: 'V2_HELLO', shellKey: key }); } catch (_) {}
+        helloInFlight = false;
+        if (!resp?.ok || shellKey) return;
+        shellKey = key;
+        connectShellPort();
+        refresh();
+    }
+    // Keys template JavaScript may relay up from the sandbox: reveal, rate and
+    // one-by-one stepping. Never the More-menu actions (suspend, delete…).
+    const SANDBOX_RELAY_KEYS = new Set([' ', 'Enter', '1', '2', '3', '4', 'n', 'N', ',']);
     document.body.classList.add(mode);
     // Same theme source as the classic renderer: the extension's darkMode
     // setting, NOT prefers-color-scheme — switching Card display must never
@@ -119,7 +145,7 @@
                 replayFiles = msg.replayFiles || [];
                 syncAudioItems();
                 if (autoplayFiles.length && currentCard) {
-                    chrome.runtime.sendMessage({
+                    bg({
                         type: 'AUTOPLAY_CARD_AUDIO',
                         cardId: currentCard.cardId,
                         side,
@@ -127,7 +153,7 @@
                     });
                 }
             } else if (msg.t === 'audio') {
-                chrome.runtime.sendMessage({ type: 'PLAY_AUDIO_IN_BACKGROUND', filename: msg.filename });
+                bg({ type: 'PLAY_AUDIO_IN_BACKGROUND', filename: msg.filename });
             } else if (msg.t === 'storage-sync') {
                 storageSnapshot = msg.data || storageSnapshot;
             } else if (msg.t === 'type-input') {
@@ -135,7 +161,7 @@
             } else if (msg.t === 'type-enter') {
                 showAnswer();
             } else if (msg.t === 'key') {
-                handleKey(msg);
+                if (SANDBOX_RELAY_KEYS.has(msg.key) && !msg.ctrlKey && !msg.metaKey) handleKey(msg);
             }
             return;
         }
@@ -144,9 +170,11 @@
         // key pokes carry only the key identity, and handleKey re-validates
         // everything against pulled state before acting).
         const poke = event.data;
-        if (!poke || poke.__ankiV2 !== true) return;
+        if (!poke || poke.__ankiV2 !== true || event.source !== window.parent) return;
+        if (poke.event === 'init') { tryInit(poke.key); return; }
+        if (!shellKey || poke.key !== shellKey) return;
         if (poke.event === 'refresh') refresh();
-        else if (poke.event === 'no-cards') showDone(poke.deck);
+        else if (poke.event === 'no-cards') showDone(poke.deck, poke.disconnected === true);
         else if (poke.event === 'key') handleKey(poke);
     });
 
@@ -205,7 +233,7 @@
         // cardId anyway — this is just honest UI).
         easeRow.querySelectorAll('.ease').forEach(b => { b.disabled = true; });
         try {
-            chrome.runtime.sendMessage({ type: 'ANSWER_CARD', ease, cardId: answered }).catch(() => {});
+            bg({ type: 'ANSWER_CARD', ease, cardId: answered }).catch(() => {});
         } catch (_) {}
         // Lockdown: background pushes the next card (SHOW_CARD → poke).
         // Passive: background hides us. Either way a refresh poke or unmount
@@ -213,12 +241,13 @@
         setTimeout(refresh, 2500);
     }
 
-    function showDone(deck) {
+    function showDone(deck, disconnected = false) {
         currentCard = null;
         awaitingNext = false;
         destroySandbox();
         controls.hidden = true;
-        setStatus(deck ? `"${deck}" is finished for now 🎉` : 'Finished for now 🎉');
+        setStatus(disconnected ? "Can't reach Anki. Open Anki, then start again."
+            : deck ? `"${deck}" is finished for now.` : 'Finished for now.');
     }
 
     // ---- Live shell state (progress + connection) ----
@@ -308,11 +337,12 @@
 
     // ---- Authoritative pull ----
     async function refresh() {
+        if (!shellKey) return;
         connectShellPort();
         const seq = ++refreshSeq;
         let resp = null;
         try {
-            resp = await chrome.runtime.sendMessage({ type: 'GET_CURRENT_CARD' });
+            resp = await bg({ type: 'GET_CURRENT_CARD' });
         } catch (_) {}
         if (seq !== refreshSeq) return;               // superseded
         if (!resp) {
@@ -359,7 +389,7 @@
     });
     undoBtn.addEventListener('click', () => {
         moreMenu.hidden = true;
-        chrome.runtime.sendMessage({ type: 'UNDO_ANSWER' });
+        bg({ type: 'UNDO_ANSWER' });
     });
     editBtn.addEventListener('click', () => openFieldEditor());
 
@@ -439,7 +469,7 @@
         }
         let resp = null;
         try {
-            resp = await chrome.runtime.sendMessage({
+            resp = await bg({
                 type: 'CARD_ACTION',
                 action: id,
                 cardId: currentCard.cardId,
@@ -482,13 +512,13 @@
     document.addEventListener('click', () => { moreMenu.hidden = true; });
     unlockBtn.addEventListener('click', () => {
         if (confirm('Skip this Focus session?\n\nThe next session will be 2× the cards, and skipping is disabled until you complete it.')) {
-            chrome.runtime.sendMessage({ type: 'EMERGENCY_UNLOCK' });
+            bg({ type: 'EMERGENCY_UNLOCK' });
         }
     });
     pauseBtn.addEventListener('click', async () => {
         if (pauseBtn.disabled) return;
         let resp = null;
-        try { resp = await chrome.runtime.sendMessage({ type: 'REQUEST_LOCKDOWN_PAUSE' }); } catch (_) {}
+        try { resp = await bg({ type: 'REQUEST_LOCKDOWN_PAUSE' }); } catch (_) {}
         pauseBtn.disabled = true;
         pauseBtn.textContent = '15s used';
         if (resp?.granted) {
@@ -508,7 +538,7 @@
         const lower = key.toLowerCase();
         if ((k.ctrlKey || k.metaKey)) {
             if (lower === 'z' && !k.shiftKey && !k.altKey) {
-                chrome.runtime.sendMessage({ type: 'UNDO_ANSWER' });
+                bg({ type: 'UNDO_ANSWER' });
             }
             return;
         }
@@ -597,7 +627,7 @@
             areas.forEach(a => { fields[a.dataset.field] = a.value; });
             const status = panel.querySelector('#afe-status');
             status.textContent = 'Saving…';
-            chrome.runtime.sendMessage(
+            bg(
                 { type: 'UPDATE_NOTE_FIELDS', noteId: currentCard.noteId, fields },
                 (resp) => {
                     if (chrome.runtime.lastError || !resp?.ok) {
@@ -623,7 +653,6 @@
     });
 
     buildMoreMenu();
-    connectShellPort();
     window.focus();
-    refresh();
+    // connectShellPort() + the first refresh() run from tryInit().
 })();

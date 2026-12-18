@@ -4,6 +4,35 @@
 // what to poll, how long to wait — are encoded once.
 import { invokeAnkiConnect } from './invoke.js';
 
+// Once a deck is confirmed to have nothing due, remember that for a while so
+// pollers (Passive mode's timer, the blacklist gate's preflight, lockdown's
+// recheck loop) stop paying a fresh AnkiConnect round trip on every single
+// call once a deck is done for the day — that round trip is the freeze users
+// see on every check, and (via forceDeckReview downstream) it's also what
+// makes Anki's window keep flipping into review mode for nothing. Keyed by
+// deck name; self-expires so a genuinely-reopened deck (day rollover, an
+// unsuspended card, a day-learning card entering its serve window) is picked
+// back up automatically without any explicit invalidation.
+const CONFIRMED_EMPTY_COOLDOWN_MS = 10 * 60 * 1000;
+
+async function readConfirmedEmpty(deckName) {
+    const { deckConfirmedEmptyAt = {} } = await chrome.storage.local.get('deckConfirmedEmptyAt');
+    const at = deckConfirmedEmptyAt[deckName];
+    return typeof at === 'number' && (Date.now() - at) < CONFIRMED_EMPTY_COOLDOWN_MS;
+}
+
+async function writeConfirmedEmpty(deckName, empty) {
+    const { deckConfirmedEmptyAt = {} } = await chrome.storage.local.get('deckConfirmedEmptyAt');
+    if (empty) {
+        deckConfirmedEmptyAt[deckName] = Date.now();
+    } else if (deckConfirmedEmptyAt[deckName]) {
+        delete deckConfirmedEmptyAt[deckName];
+    } else {
+        return; // nothing changed, skip the write
+    }
+    await chrome.storage.local.set({ deckConfirmedEmptyAt });
+}
+
 // Quiet due-check: does `deckName` (or any of its subdecks) have anything the
 // scheduler is willing to serve right now? Uses getDeckStats — the same
 // daily-limit-capped counts the deck list shows — so it NEVER touches the Anki
@@ -12,6 +41,7 @@ import { invokeAnkiConnect } from './invoke.js';
 // Returns: true / false, or null when Anki is unreachable (unknown).
 export async function deckHasAnythingDue(deckName) {
     if (!deckName) return null;
+    if (await readConfirmedEmpty(deckName)) return false;
     const allNames = await invokeAnkiConnect('deckNames');
     if (!allNames) return null;
     // getDeckStats returns *direct* counts, so roll subdecks up into the parent.
@@ -23,7 +53,9 @@ export async function deckHasAnythingDue(deckName) {
     for (const s of Object.values(stats)) {
         total += (s.new_count || 0) + (s.learn_count || 0) + (s.review_count || 0);
     }
-    return total > 0;
+    const anythingDue = total > 0;
+    await writeConfirmedEmpty(deckName, !anythingDue);
+    return anythingDue;
 }
 
 // Flip Anki's GUI into review mode for `deckName`. Result-or-null contract.

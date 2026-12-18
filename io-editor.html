@@ -164,12 +164,12 @@
 </head>
 <body>
     <header>
-        <div class="title">🖼 Image Occlusion → Anki</div>
+        <div class="title">Image Occlusion</div>
         <div class="hint">Drag on the image to draw a mask · click a mask to select · <span class="kbd">⌫</span> deletes</div>
     </header>
 
     <div id="crop-bar">
-        <span>✂️ <b>Crop first:</b> drag over the part of the screenshot you want to keep.</span>
+        <span><b>Crop first:</b> drag over the part of the screenshot you want to keep.</span>
         <button id="crop-apply" class="btn">Apply crop</button>
         <button id="crop-skip" class="btn">Use full image</button>
     </div>
@@ -178,7 +178,6 @@
         <div id="stage">
             <canvas id="canvas"></canvas>
             <div id="empty-state">
-                <div class="big">🖼</div>
                 <div><b>No image loaded.</b></div>
                 <div style="margin-top:6px;">
                     Paste an image (<span class="kbd">⌘V</span> / <span class="kbd">Ctrl V</span>),
@@ -219,10 +218,10 @@
             </div>
 
             <h2>Image</h2>
-            <button id="file-btn" class="btn">📁 Choose image file…</button>
+            <button id="file-btn" class="btn">Choose image file…</button>
             <input type="file" id="file-input" accept="image/*" style="display:none;">
 
-            <button id="create-btn" class="btn btn-primary" style="margin-top:16px;">➕ Create cards (one per mask)</button>
+            <button id="create-btn" class="btn btn-primary" style="margin-top:16px;">Create cards (one per mask)</button>
             <div id="status"></div>
         </aside>
     </main>

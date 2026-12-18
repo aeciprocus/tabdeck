@@ -247,6 +247,8 @@
     }
 
     // ---- AnKing Cloze "One by One" (faithful port of the legacy port) ----
+    // Adapted from AnKing Note Types (AGPL-3.0), (c) AnKing contributors:
+    // https://github.com/AnKing-VIP/AnKing-Note-Types
     // Wraps each `.cloze` inside #anki-answer into a clickable replacer +
     // hidden content; N / Shift+N / `,` / click / Alt+click reveal.
     function setupAnkingOneByOne(opts = {}) {

@@ -244,8 +244,8 @@
 
         /* --- Timer Row --- */
         .timer-row { display: flex; gap: 8px; align-items: flex-end; }
-        .timer-group { flex: 1; }
-        .timer-label { font-size: 10px; color: var(--text-secondary); margin-top: 2px; }
+        .timer-group { flex: 1; display: flex; flex-direction: column-reverse; }
+        .timer-label { font-size: 11px; color: var(--text-secondary); margin-bottom: 4px; }
 
         /* --- Toggles / Checkboxes --- */
         .checkbox-row {
@@ -421,13 +421,13 @@
     </style>
 <body>
 
-    <div class="nav-tabs">
-        <div class="nav-tab active" id="nav-passive">Passive</div>
-        <div class="nav-tab" id="nav-lockdown">Focus</div>
-        <div class="nav-tab" id="nav-calendar">Schedule</div>
-        <div class="nav-tab" id="nav-add">Create</div>
-        <div class="nav-tab" id="nav-settings">Settings</div>
-        <div class="nav-tab" id="nav-help">Help</div>
+    <div class="nav-tabs" role="tablist">
+        <div class="nav-tab active" id="nav-passive" role="tab" tabindex="0">Passive</div>
+        <div class="nav-tab" id="nav-lockdown" role="tab" tabindex="0">Focus</div>
+        <div class="nav-tab" id="nav-calendar" role="tab" tabindex="0">Schedule</div>
+        <div class="nav-tab" id="nav-add" role="tab" tabindex="0">Create</div>
+        <div class="nav-tab" id="nav-settings" role="tab" tabindex="0">Settings</div>
+        <div class="nav-tab" id="nav-help" role="tab" tabindex="0">Help</div>
         <button id="theme-toggle" title="Toggle Dark Mode">☾</button>
     </div>
 
@@ -440,11 +440,11 @@
         <div class="timer-row">
             <div class="timer-group">
                 <input type="number" id="timer-minutes" value="5" min="0">
-                <div class="timer-label">MINUTES</div>
+                <div class="timer-label">Minutes</div>
             </div>
             <div class="timer-group">
                 <input type="number" id="timer-seconds" value="0" min="0" max="59">
-                <div class="timer-label">SECONDS</div>
+                <div class="timer-label">Seconds</div>
             </div>
         </div>
 
@@ -464,18 +464,18 @@
         <div class="timer-row" style="margin-bottom: 8px;">
             <div class="timer-group">
                 <input type="number" id="cards-per-lockdown" value="10" min="1">
-                <div class="timer-label">CARDS TO DO</div>
+                <div class="timer-label">Cards per session</div>
             </div>
         </div>
 
         <div class="timer-row">
             <div class="timer-group">
                 <input type="number" id="lockdown-minutes" value="5" min="1">
-                <div class="timer-label">INTERVAL (MIN)</div>
+                <div class="timer-label">Break, minutes</div>
             </div>
             <div class="timer-group">
                 <input type="number" id="lockdown-seconds" value="0" min="0" max="59">
-                <div class="timer-label">INTERVAL (SEC)</div>
+                <div class="timer-label">Break, seconds</div>
             </div>
         </div>
 
@@ -547,7 +547,7 @@
         </div>
         <label class="checkbox-row" style="margin-top:14px;">
             <input type="checkbox" id="lock-schedule-checkbox">
-            <span>🔒 Lock schedule: Must follow schedule (cannot change schedule for 3 days)</span>
+            <span>Lock this schedule for 3 days</span>
         </label>
         <div id="schedule-lock-status" style="font-size:11px; color:var(--text-secondary); margin-top:2px;"></div>
     </div>
@@ -608,7 +608,7 @@
         <h2 style="display:flex; justify-content:space-between; align-items:center;"><span>Whitelist (Focus exemptions)</span>
             <button id="wl-add-current" class="btn" style="width:auto; margin:0; padding:2px 8px; font-size:11px;">+ current site</button></h2>
         <div class="help-muted" style="font-size:11px; color: var(--text-secondary); margin: -4px 0 6px 0;">
-            Hosts that bypass Focus lockdown. One per line.
+            Sites Focus never locks. One domain per line, for example <code>docs.google.com</code>. Subdomains are included.
         </div>
         <textarea id="whitelist-input" rows="3"
             style="width:100%; box-sizing:border-box; padding:6px 8px; border:1px solid var(--border); border-radius:var(--radius); font:13px ui-monospace,Menlo,monospace; background:transparent; color:var(--text); resize:vertical;"
@@ -617,7 +617,7 @@
         <h2 style="display:flex; justify-content:space-between; align-items:center;"><span>Blacklist (Gate behind cards)</span>
             <button id="bl-add-current" class="btn" style="width:auto; margin:0; padding:2px 8px; font-size:11px;">+ current site</button></h2>
         <div class="help-muted" style="font-size:11px; color: var(--text-secondary); margin: -4px 0 6px 0;">
-            Sites you must earn with cards. Format: <code>hostname&nbsp;quota&nbsp;minutes</code> per line.
+            Sites that cost cards to open. One per line: <code>domain&nbsp;cards&nbsp;minutes</code>. <code>youtube.com 5 30</code> means 5 cards unlock YouTube for 30 minutes.
         </div>
         <textarea id="blacklist-input" rows="3"
             style="width:100%; box-sizing:border-box; padding:6px 8px; border:1px solid var(--border); border-radius:var(--radius); font:13px ui-monospace,Menlo,monospace; background:transparent; color:var(--text); resize:vertical;"
@@ -654,7 +654,7 @@
         <div class="help-section">
             <h2>Modes</h2>
             <p><b>Passive:</b> Cards pop up on a timer. Close to dismiss; resume any time.</p>
-            <p><b>Focus:</b> Fullscreen lockdown until you finish the card quota. One 15-second break per session (⏸ button).</p>
+            <p><b>Focus:</b> Fullscreen lockdown until you finish the card quota. One 15-second break per session (Pause button).</p>
             <p><b>Create:</b> Add a new note (or an Image Occlusion card) without leaving the page.</p>
         </div>
 
@@ -728,8 +728,8 @@
         <div id="add-status" style="font-size:12px; margin-top:6px; min-height:16px;"></div>
 
         <h2>Image Occlusion</h2>
-        <button id="io-screenshot-btn" class="btn">📷 Occlude a screenshot of this page</button>
-        <button id="io-editor-btn" class="btn">🖼 Open Image Occlusion editor</button>
+        <button id="io-screenshot-btn" class="btn">Occlude a screenshot of this page</button>
+        <button id="io-editor-btn" class="btn">Open Image Occlusion editor</button>
         <div style="font-size:11px; color:var(--text-secondary); margin-top:6px;">
             Tip: you can also right-click any image on a page →
             "Anki: Image Occlusion from this image".
@@ -752,7 +752,7 @@
                             color:var(--text-secondary); cursor:pointer; font-variant-numeric:tabular-nums;"></button>
              <button id="sync-btn" title="Sync Anki">↻</button>
              <div id="daily-stats" style="font-weight:600; font-size:12px; margin-left:8px; cursor:default;" title="Cards finished today (resets 4AM)">
-                📊 0
+                0 today
              </div>
         </div>
     </div>

@@ -30,6 +30,10 @@ export const MSG = Object.freeze({
     // Renderer v2: the overlay frame pulls card + session state itself, so
     // card data never transits a page-context script (see ARCHITECTURE §1).
     GET_CURRENT_CARD: 'GET_CURRENT_CARD',
+    // Shell authentication: the content script registers a per-mount key,
+    // the overlay frame proves it holds the same one.
+    V2_REGISTER: 'V2_REGISTER',
+    V2_HELLO: 'V2_HELLO',
 
     // background → content
     SHOW_CARD: 'SHOW_CARD',

@@ -26,6 +26,9 @@ export async function resetExtensionState() {
         { cardQueue: [], lockdownEnabled: false },  // rides in the same atomic write
     );
 
+    await chrome.storage.local.remove(
+        ['deckConfirmedEmptyAt', 'lockdownRecheckMisses', 'lastNoCardsToastAt']);
+
     await broadcastMessageToAllTabs({ type: MSG.HIDE_CARD });
     await broadcastMessageToAllTabs({ type: MSG.DISABLE_LOCKDOWN });
     await stopOffscreenAudio();

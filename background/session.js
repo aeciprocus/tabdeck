@@ -139,8 +139,12 @@ async function doFetchAndShowCard(justAnsweredCardId) {
         const currentCard = await getOrStartReview(selectedDeck, justAnsweredCardId);
 
         if (!currentCard) {
-            console.log("SESSION: No card returned (Deck finished?)");
-            await handleNoCards(tab.id, selectedDeck);
+            // null means "deck finished" OR "Anki stopped answering" — the
+            // connection cache (kept honest by every call) tells them apart.
+            const { ankiState } = await chrome.storage.local.get('ankiState');
+            const disconnected = !!ankiState && ankiState.state !== 'CONNECTED';
+            console.log(`SESSION: No card returned (${disconnected ? 'Anki unreachable' : 'deck finished'}).`);
+            await handleNoCards(tab.id, selectedDeck, { disconnected });
             return;
         }
 
@@ -356,7 +360,18 @@ async function doAnswerCard(ease, expectedCardId) {
     }
 }
 
-export async function handleNoCards(tabId, deck) {
+// De-dupe the "finished" toast: polls/rechecks/blacklist-preflights can land
+// here every minute all day once a deck is finished; one toast per 10 minutes
+// is plenty. Shared by both branches below — a blacklist session hitting an
+// empty deck used to skip this check entirely and re-flash on every gate hit.
+async function shouldShowNoCardsToast() {
+    const { lastNoCardsToastAt = 0 } = await chrome.storage.local.get('lastNoCardsToastAt');
+    if (Date.now() - lastNoCardsToastAt < 10 * 60 * 1000) return false;
+    await chrome.storage.local.set({ lastNoCardsToastAt: Date.now() });
+    return true;
+}
+
+export async function handleNoCards(tabId, deck, { disconnected = false } = {}) {
     // A blacklist-gated session that runs out of cards is DONE reviewing —
     // grant the unlock token instead of tearing down into a state where the
     // very next navigation re-triggers the gate and loops the "finished for
@@ -367,7 +382,9 @@ export async function handleNoCards(tabId, deck) {
         await grantBlacklistUnlock(blacklistActiveSession);
         await removeLockdownOverlay();
         await saveQueue([]);
-        await sendMessage(tabId, { type: MSG.NO_CARDS_FOUND, deck: deck });
+        if (await shouldShowNoCardsToast()) {
+            await sendMessage(tabId, { type: MSG.NO_CARDS_FOUND, deck, disconnected });
+        }
         return;
     }
 
@@ -378,12 +395,9 @@ export async function handleNoCards(tabId, deck) {
     // cleared on a tab switch.
     await stopReviewTimer();
 
-    // De-dupe the toast: polls/rechecks can land here every minute all day
-    // once the deck is finished; one toast per 10 minutes is plenty.
-    const { lastNoCardsToastAt = 0 } = await chrome.storage.local.get('lastNoCardsToastAt');
-    if (Date.now() - lastNoCardsToastAt < 10 * 60 * 1000) return;
-    await chrome.storage.local.set({ lastNoCardsToastAt: Date.now() });
-    await sendMessage(tabId, { type: MSG.NO_CARDS_FOUND, deck: deck });
+    if (await shouldShowNoCardsToast()) {
+        await sendMessage(tabId, { type: MSG.NO_CARDS_FOUND, deck, disconnected });
+    }
 }
 
 // --- Standard Display & Timer Logic ---

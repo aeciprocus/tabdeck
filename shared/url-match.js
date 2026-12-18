@@ -1,8 +1,8 @@
 // shared/url-match.js — whitelist/blacklist hostname matching.
-// Patterns are hostname substrings (case-insensitive). We extract the URL's
-// hostname and check whether the pattern appears in it — so "youtube.com"
-// matches www.youtube.com / m.youtube.com / music.youtube.com without needing
-// wildcards.
+// A pattern is a domain (case-insensitive). It matches that host and every
+// subdomain of it — "youtube.com" matches www.youtube.com and
+// music.youtube.com, but not notyoutube.com. A leading "www." or "*." on the
+// pattern is ignored.
 
 export function urlHostname(url) {
     if (!url) return '';
@@ -11,7 +11,12 @@ export function urlHostname(url) {
 
 export function hostMatchesPattern(host, pattern) {
     if (!host || !pattern) return false;
-    return host.includes(String(pattern).toLowerCase());
+    const p = String(pattern).trim().toLowerCase().replace(/^(\*\.|www\.)/, '');
+    if (!p) return false;
+    const h = String(host).toLowerCase();
+    // A bare word ("youtube") matches any host with that label.
+    if (!p.includes('.')) return h.split('.').includes(p);
+    return h === p || h.endsWith('.' + p);
 }
 
 export function urlMatchesAnyPattern(url, patterns) {

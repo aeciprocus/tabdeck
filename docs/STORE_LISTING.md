@@ -93,7 +93,6 @@ terminates in a review.
 | `tabs` | Opens the extension's own pages (setup, editor), shows the review overlay on the tab the user is viewing, and keeps the focus overlay consistent across the user's tabs. URLs are compared locally against the user's own white/blacklist; nothing is recorded. |
 | `contextMenus` | Adds the two "Image Occlusion" right-click entries. |
 | `offscreen` | Plays card audio (an MV3 service worker cannot play sound). |
-| `activeTab` | Captures a screenshot of the current page when the user clicks "Occlude a screenshot" (user-gesture-scoped). *(Planned for removal: capture also rides on the host permission.)* |
 | `unlimitedStorage` | Media-heavy cards (audio) can briefly exceed the default storage quota in the current rendering path. *(Planned for removal once the sandboxed renderer fully replaces the legacy path; media will then transfer in memory instead of storage.)* |
 
 ## Data-usage disclosures (privacy tab checkboxes)
@@ -141,7 +140,7 @@ terminates in a review.
 - [ ] Phase 2 cutover done (legacy path removed, KaTeX out of content_scripts).
       Resolves the `unlimitedStorage` drop and shrinks the content script to
       its final reviewable size.
-- [ ] Permission drops applied (`unlimitedStorage`, `activeTab`) + manifest
+- [ ] Permission drop applied (`unlimitedStorage`; `activeTab` removed 2026-12-17) + manifest
       version bump.
 - [ ] Privacy policy hosted at a public URL; email filled in both docs.
 - [ ] `tools/package.sh` zip uploaded from a tagged commit; tag matches

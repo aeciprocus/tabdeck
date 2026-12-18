@@ -15,11 +15,26 @@ import { activeFocusSettings } from './focus-settings.js';
 // penalty session is completed.
 export const LOCKDOWN_DEBT_MULTIPLIER = 2;
 
+// How long to wait before rechecking when no card is ready yet, growing with
+// consecutive misses. A flat 1-minute retry used to mean a persistently-not-
+// ready deck (a stats/serve mismatch, or a day-learning card not yet inside
+// Anki's serve window) forced Anki's real window into review mode once every
+// minute, forever — "the extension keeps flashing back to the card" even
+// outside any session. Resets as soon as a session actually engages.
+const RECHECK_BACKOFF_MINUTES = [1, 2, 5, 10, 15];
+
+async function nextRecheckDelayMinutes() {
+    const { lockdownRecheckMisses = 0 } = await chrome.storage.local.get('lockdownRecheckMisses');
+    const tier = Math.min(lockdownRecheckMisses, RECHECK_BACKOFF_MINUTES.length - 1);
+    await chrome.storage.local.set({ lockdownRecheckMisses: lockdownRecheckMisses + 1 });
+    return RECHECK_BACKOFF_MINUTES[tier];
+}
+
 // Engage one Focus/lockdown session right now: verify Anki has a card, compute
 // the quota (doubled when a skip debt is owed), lock the screen, and show the
-// first card. If no card is ready, re-arm a 1-minute recheck and return false so
-// the session begins as soon as cards come due — otherwise the overlay would
-// trap the user with nothing to answer.
+// first card. If no card is ready, re-arm a backed-off recheck and return
+// false so the session begins as soon as cards come due — otherwise the
+// overlay would trap the user with nothing to answer.
 export async function engageLockdownSession() {
     const [{ selectedDeck }, { lockdownActive, lockdownDebt }] =
         await Promise.all([
@@ -38,10 +53,12 @@ export async function engageLockdownSession() {
 
     const ready = selectedDeck ? await deckHasCardReady(selectedDeck) : false;
     if (!ready) {
-        console.log("LOCKDOWN: due but no cards available — rechecking in 1 minute.");
-        chrome.alarms.create(lockdownAlarmName, { delayInMinutes: 1 });
+        const delay = await nextRecheckDelayMinutes();
+        console.log(`LOCKDOWN: due but no cards available — rechecking in ${delay} minute(s).`);
+        chrome.alarms.create(lockdownAlarmName, { delayInMinutes: delay });
         return false;
     }
+    await chrome.storage.local.remove('lockdownRecheckMisses');
 
     // Quota comes from the schedule slot's Focus profile when one is active,
     // otherwise from the popup's Focus tab (manual sessions).

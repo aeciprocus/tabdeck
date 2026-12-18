@@ -5,7 +5,6 @@
   "version": "2.6",
   "description": "Review your Anki cards in the tabs where you procrastinate. Requires desktop Anki with the AnkiConnect add-on.",
   "permissions": [
-    "activeTab",
     "storage",
     "alarms",
     "offscreen",
@@ -43,7 +42,7 @@
   "content_scripts": [
     {
       "matches": ["http://*/*", "https://*/*"],
-      "js": ["vendor/katex/katex.min.js", "shared/card-menu.js", "content.js"],
+      "js": ["vendor/katex/katex.min.js", "vendor/katex/mhchem.min.js", "shared/card-menu.js", "content.js"],
       "css": ["content.css"],
       "run_at": "document_idle"
     }
@@ -52,7 +51,7 @@
     "pages": ["renderer/card.html"]
   },
   "content_security_policy": {
-    "sandbox": "sandbox allow-scripts allow-modals; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; object-src 'none'; child-src 'none'; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; font-src 'self' data: https:"
+    "sandbox": "sandbox allow-scripts allow-modals; default-src 'none'; connect-src 'none'; form-action 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; object-src 'none'; child-src 'none'; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; font-src 'self' data: https:"
   },
   "web_accessible_resources": [
     {
@@ -61,7 +60,8 @@
         "vendor/katex/fonts/*",
         "overlay/*",
         "renderer/*",
-        "vendor/katex/katex.min.js"
+        "vendor/katex/katex.min.js",
+        "vendor/katex/mhchem.min.js"
       ],
       "matches": ["http://*/*", "https://*/*"]
     }

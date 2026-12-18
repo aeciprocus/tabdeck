@@ -8,7 +8,13 @@
 
     let shadowHost = null;
     let shadowRoot = null;
-    let isLockdownActive = false; // Add this line
+    let isLockdownActive = false;
+    // True for the 15-second Focus break: the overlay is hidden, the page is
+    // usable again, and card shortcuts must not act on the hidden card.
+    let pauseActive = false;
+    // Card shortcuts only answer to real key presses — a page can dispatch
+    // synthetic KeyboardEvents to rate cards otherwise.
+    const ignoreKey = (e) => !e.isTrusted || pauseActive;
     let oneByOneInstance = null;
 
     // True if focus is in a host-page input/textarea/contenteditable.
@@ -67,6 +73,7 @@
         try { document.removeEventListener('keydown', handleAnswerShortcuts, true); } catch (_) {}
         try { releaseBackgroundMedia(); } catch (_) {}
         try { unlockPageScroll(); } catch (_) {}
+        try { endPause(); } catch (_) {}
         try { oneByOneInstance?.dispose(); } catch (_) {}
         isLockdownActive = false;
         try {
@@ -461,23 +468,50 @@
         if (isLockdownActive) setTimeout(() => { try { input.focus(); } catch (_) {} }, 80);
     }
 
+    // Card HTML comes from decks, which people download from strangers, and
+    // this renderer puts it into the page the user is visiting. Strip anything
+    // that could run code or submit data there. (Template JavaScript is the
+    // sandboxed renderer's job — it never runs in this one.)
+    function sanitizeCardHtml(html) {
+        const tpl = document.createElement('template'); // inert: nothing loads or runs
+        tpl.innerHTML = String(html || '');
+        tpl.content.querySelectorAll('script, iframe, frame, object, embed, meta, base, link')
+            .forEach(el => el.remove());
+        tpl.content.querySelectorAll('form').forEach(form => {
+            const div = document.createElement('div');
+            div.append(...form.childNodes);
+            form.replaceWith(div);
+        });
+        tpl.content.querySelectorAll('*').forEach(el => {
+            for (const attr of Array.from(el.attributes)) {
+                const name = attr.name.toLowerCase();
+                const value = attr.value.replace(/[\u0000-\u0020]/g, '').toLowerCase();
+                if (name.startsWith('on') || name === 'formaction' || name === 'srcdoc'
+                    || value.startsWith('javascript:')) {
+                    el.removeAttribute(attr.name);
+                }
+            }
+        });
+        return tpl.innerHTML;
+    }
+
     function createShadowDOM() {
         console.log("CONTENT: createShadowDOM called.");
-        const existingHost = document.getElementById('anki-review-container-host');
-        if (existingHost) {
-            shadowHost = existingHost;
-            shadowRoot = existingHost.shadowRoot;
-            return;
-        }
+        // A leftover host (from a previous instance of this script) has a
+        // closed root we can't reach — replace it.
+        document.getElementById('anki-review-container-host')?.remove();
 
         shadowHost = document.createElement('div');
         shadowHost.id = 'anki-review-container-host';
         document.body.appendChild(shadowHost);
-        shadowRoot = shadowHost.attachShadow({ mode: 'open' });
+        // Closed: the page's own scripts must not read cards or click buttons.
+        shadowRoot = shadowHost.attachShadow({ mode: 'closed' });
     }
 
     /**
      * AnKing Cloze "One by One" port (faithful to AnKing-Note-Types/AnKing template).
+     * Adapted from AnKing Note Types (AGPL-3.0), (c) AnKing contributors:
+     * https://github.com/AnKing-VIP/AnKing-Note-Types
      * Wraps each `.cloze` inside `#anki-answer` into a clickable replacer + hidden content,
      * and wires N / Shift+N / `,` / click / Alt+click to reveal.
      * Returns an instance with a dispose() that removes all listeners.
@@ -664,6 +698,7 @@
         hideAllCloze(true);
 
         const onKey = (e) => {
+            if (ignoreKey(e)) return;
             if (!answerEl || answerEl.style.display === 'none') return;
             if (isEditableTarget(eventTarget(e)) || isFieldEditorOpen()) return;
             const k = e.key?.toLowerCase();
@@ -1262,7 +1297,7 @@
                     <div class="lockdown-header">
                         <div class="lockdown-label">Focus Mode</div>
                         <div style="display:flex; gap:8px; align-items:center;">
-                            <button id="anki-lockdown-pause-btn" class="lockdown-pause-btn" title="Give yourself a 15-second break (one-time use)">⏸ 15s</button>
+                            <button id="anki-lockdown-pause-btn" class="lockdown-pause-btn" title="Give yourself a 15-second break (one-time use)">Pause 15s</button>
                             <button id="anki-lockdown-unlock-btn" class="lockdown-unlock-btn" title="Skip this session, the next one costs 2× cards">Emergency Unlock</button>
                             <div id="lockdown-status-text" class="lockdown-counter">-- / --</div>
                         </div>
@@ -1617,8 +1652,8 @@
         const forceTextColor = darkMode && !nightCapable;
         const internalCSS = buildInternalCSS(theme, isLockdownActive, cardState, darkMode, card.css, forceTextColor);
 
-        let processedQuestion = processCardMedia(card.question, card);
-        let processedAnswer = processCardMedia(card.answer, card);
+        let processedQuestion = processCardMedia(sanitizeCardHtml(card.question), card);
+        let processedAnswer = processCardMedia(sanitizeCardHtml(card.answer), card);
 
         // {{type:...}} support: swap the [[type:Field]] marker for a real
         // input (question) and a diff placeholder (answer).
@@ -1924,16 +1959,50 @@
     // calls this to re-hide until the stored deadline passes — so the break
     // survives switching tabs and even applies on the tab you switch to.
     let pauseResumeTimer = null;
+    let pausePill = null, pausePillTick = null;
+
+    // During the break the page is fully usable: scrolling and media work,
+    // card keys are ignored, and a small pill counts down to the resume.
+    function beginPause(until) {
+        pauseActive = true;
+        unlockPageScroll();
+        releaseBackgroundMedia();
+        if (!pausePill) {
+            pausePill = document.createElement('div');
+            pausePill.style.cssText = 'all:initial;position:fixed;right:16px;bottom:16px;z-index:2147483647;'
+                + 'padding:6px 12px;border-radius:999px;background:#1f1f1f;color:#fff;'
+                + 'font:500 12px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;'
+                + 'box-shadow:0 2px 8px rgba(0,0,0,.25);pointer-events:none;';
+            document.documentElement.appendChild(pausePill);
+        }
+        const paint = () => {
+            const left = Math.max(0, Math.ceil((until - Date.now()) / 1000));
+            if (pausePill) pausePill.textContent = `Focus resumes in ${left}s`;
+        };
+        paint();
+        clearInterval(pausePillTick);
+        pausePillTick = setInterval(paint, 500);
+    }
+    function endPause() {
+        pauseActive = false;
+        clearInterval(pausePillTick); pausePillTick = null;
+        if (pausePill) { pausePill.remove(); pausePill = null; }
+    }
+
     function applyPauseIfActive() {
         if (!shadowHost || !isLockdownActive) return;
         chrome.storage.local.get('lockdownPauseUntil').then(({ lockdownPauseUntil }) => {
             const ms = (lockdownPauseUntil || 0) - Date.now();
             if (ms <= 0) return;
             shadowHost.style.setProperty('display', 'none', 'important');
+            beginPause(lockdownPauseUntil);
             clearTimeout(pauseResumeTimer);
             pauseResumeTimer = setTimeout(() => {
+                endPause();
                 if (shadowHost && isLockdownActive) {
                     shadowHost.style.setProperty('display', 'flex', 'important');
+                    lockPageScroll();
+                    pauseBackgroundMedia();
                 }
             }, ms);
         }).catch(() => {});
@@ -2173,7 +2242,7 @@
         }
     }
 
-    function showNoCardsMessage(deck) {
+    function showNoCardsMessage(deck, disconnected = false) {
         console.log(`CONTENT: showNoCardsMessage called for deck: ${deck}.`);
         if (oneByOneInstance) {
             oneByOneInstance.dispose();
@@ -2253,9 +2322,11 @@
             <style>${doneCSS}</style>
             <div id="anki-review-container">
                 <div class="done-content">
-                    <span class="icon">🎉</span>
-                    <h2>You finished this deck!</h2>
-                    <p>There are no more cards due in <b>${escapeHTML(deck)}</b> for now.</p>
+                    ${disconnected
+                        ? `<h2>Can't reach Anki</h2>
+                    <p>The session stopped because Anki isn't responding. Open Anki, then start again.</p>`
+                        : `<h2>Deck finished</h2>
+                    <p>No more cards are due in <b>${escapeHTML(deck)}</b> for now.</p>`}
                     <button id="close-msg-btn">Close</button>
                 </div>
             </div>
@@ -2286,6 +2357,7 @@
         document.addEventListener('play', enforceMediaPause, true);
     }
     function enforceMediaPause(e) {
+        if (pauseActive) return;
         if (!isLockdownActive && v2Mode !== 'lockdown') return;
         const el = e.target;
         if (!el || (el.tagName !== 'VIDEO' && el.tagName !== 'AUDIO')) return;
@@ -2394,6 +2466,8 @@
     function exitLockdownMode() {
         console.log("CONTENT: Exiting LOCKDOWN mode");
         isLockdownActive = false;
+        clearTimeout(pauseResumeTimer);
+        endPause();
         unlockPageScroll();
 
         if (shadowHost) {
@@ -2430,6 +2504,7 @@
      * Handles keyboard shortcuts for answering cards (1-4 keys)
      */
     function handleAnswerShortcuts(e) {
+        if (ignoreKey(e)) return;
         if (!ensureAlive()) return;
         if (!shadowRoot) return;
         if (isEditableTarget(eventTarget(e)) || isFieldEditorOpen()) return;
@@ -2469,6 +2544,7 @@
  *           reaching for the number keys.
  */
 function handleSpacebarShortcut(e) {
+    if (ignoreKey(e)) return;
     if (!ensureAlive()) return;
     if (!shadowRoot) return;
     if (isEditableTarget(eventTarget(e)) || isFieldEditorOpen()) return;
@@ -2830,13 +2906,22 @@ function handleSpacebarShortcut(e) {
         // (or get spacebar-toggled) behind a Focus overlay, however the
         // mount was reached (ENABLE_LOCKDOWN, SHOW_CARD, renderer switch).
         if (mode === 'lockdown') pauseBackgroundMedia();
-        v2Frame = document.createElement('iframe');
+        const frame = v2Frame = document.createElement('iframe');
         v2Frame.src = chrome.runtime.getURL('overlay/overlay.html') + '#' + mode;
         v2FrameLoaded = false;
         v2PendingPokes = [];
         v2ApplyFrameStyles(mode);
+        // Per-mount key: registered with the background from here (a channel
+        // the page can't use), then handed to the frame. The shell does
+        // nothing until the background confirms the two match.
+        const key = v2Key = Array.from(crypto.getRandomValues(new Uint8Array(16)),
+            b => b.toString(16).padStart(2, '0')).join('');
+        const registered = chrome.runtime.sendMessage({ type: 'V2_REGISTER', key }).catch(() => {});
         document.documentElement.appendChild(v2Frame);
-        v2Frame.addEventListener('load', () => {
+        v2Frame.addEventListener('load', async () => {
+            await registered;
+            if (v2Frame !== frame || !frame.contentWindow) return;
+            frame.contentWindow.postMessage({ __ankiV2: true, event: 'init', key }, V2_ORIGIN);
             // Pokes sent while the document was still loading would have gone
             // to the wrong origin and been DROPPED (observed as the permanent
             // "Fetching card…": the SHOW_CARD poke fired into a half-loaded
@@ -2850,8 +2935,10 @@ function handleSpacebarShortcut(e) {
         });
     }
 
+    let v2Key = null;
     function v2Unmount() {
         clearTimeout(v2PauseTimer); clearTimeout(v2DoneTimer);
+        endPause();
         if (v2Frame) { v2Frame.remove(); v2Frame = null; }
         if (v2Backdrop) { v2Backdrop.remove(); v2Backdrop = null; }
         v2Mode = null;
@@ -2863,7 +2950,7 @@ function handleSpacebarShortcut(e) {
         if (!v2Frame) return;
         if (!v2FrameLoaded) { v2PendingPokes.push(evt); return; }
         if (v2Frame.contentWindow) {
-            v2Frame.contentWindow.postMessage({ __ankiV2: true, ...evt }, V2_ORIGIN);
+            v2Frame.contentWindow.postMessage({ __ankiV2: true, key: v2Key, ...evt }, V2_ORIGIN);
         }
     }
 
@@ -2878,9 +2965,12 @@ function handleSpacebarShortcut(e) {
             if (ms <= 0) return;
             v2Frame.style.setProperty('display', 'none', 'important');
             if (v2Backdrop) v2Backdrop.style.setProperty('display', 'none', 'important');
+            beginPause(msg.until);
             clearTimeout(v2PauseTimer);
             v2PauseTimer = setTimeout(() => {
+                endPause();
                 if (!v2Frame) return;
+                if (v2Mode === 'lockdown') pauseBackgroundMedia();
                 v2Frame.style.setProperty('display', 'block', 'important');
                 if (v2Backdrop) v2Backdrop.style.setProperty('display', 'block', 'important');
                 v2Poke({ event: 'refresh' });
@@ -2918,7 +3008,7 @@ function handleSpacebarShortcut(e) {
                 break;
             case 'NO_CARDS_FOUND':
                 if (v2Frame) {
-                    v2Poke({ event: 'no-cards', deck: request.deck });
+                    v2Poke({ event: 'no-cards', deck: request.deck, disconnected: request.disconnected === true });
                     if (v2Mode === 'passive') {
                         clearTimeout(v2DoneTimer);
                         v2DoneTimer = setTimeout(v2Unmount, 6000);
@@ -2938,6 +3028,7 @@ function handleSpacebarShortcut(e) {
     // is INSIDE the overlay/sandbox, this listener never fires (separate
     // document), so there is no double-handling.
     document.addEventListener('keydown', (e) => {
+        if (ignoreKey(e)) return;
         if (!useV2 || !v2Frame) return;
         if (!ensureAlive()) return;
         if (isEditableTarget(eventTarget(e))) return;
@@ -2978,7 +3069,7 @@ function handleSpacebarShortcut(e) {
         } else if (request.type === 'UPDATE_QUEUE_DISPLAY') {
             updateQueueStatus(request.queueSize);
         } else if (request.type === 'NO_CARDS_FOUND') {
-            showNoCardsMessage(request.deck);
+            showNoCardsMessage(request.deck, request.disconnected === true);
         } 
         // NEW LOCKDOWN HANDLERS
         else if (request.type === 'ENABLE_LOCKDOWN') {
@@ -3001,6 +3092,7 @@ function handleSpacebarShortcut(e) {
     // Docs, etc.) can't swallow the shortcut before we see it — that was why
     // undo "did nothing" on some sites during lockdown.
     document.addEventListener('keydown', (e) => {
+        if (ignoreKey(e)) return;
         if (!((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z'))) return;
         if (e.shiftKey || e.altKey) return;
         if (isEditableTarget(eventTarget(e)) || isFieldEditorOpen()) return;
@@ -3017,6 +3109,7 @@ function handleSpacebarShortcut(e) {
     // E = edit fields; the rest (@ ! * I R 5 6 7) come from the shared More
     // menu model, so the menu and the keyboard can never drift apart.
     document.addEventListener('keydown', (e) => {
+        if (ignoreKey(e)) return;
         if (e.ctrlKey || e.metaKey || e.altKey) return;
         if (isEditableTarget(eventTarget(e)) || isFieldEditorOpen()) return;
         if (!shadowHost || shadowHost.style.display === 'none' || !shadowRoot) return;

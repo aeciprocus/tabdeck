@@ -97,18 +97,22 @@ document.addEventListener('DOMContentLoaded', () => {
 
     Object.keys(tabs).forEach(key => {
         tabs[key].addEventListener('click', () => switchTab(key));
+        tabs[key].addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); switchTab(key); }
+        });
     });
 
     // Refresh the "N due" caption under the deck selector for the given deck.
+    // Caption under the deck selector. Uses the same queue counts as the
+    // footer (new + learning + review, daily limits applied) — an "is:due"
+    // search would leave new cards out and say "0 due" for a fresh deck.
     async function refreshDueCount(deckName) {
         if (!deckDueCount) return;
-        if (!deckName) { deckDueCount.textContent = ''; return; }
-        deckDueCount.textContent = '…';
-        // Escape any double-quotes in the deck name for the AnkiConnect query.
-        const safe = deckName.replace(/"/g, '\\"');
-        const cards = await invokeAnkiConnect('findCards', { query: `deck:"${safe}" is:due` });
-        if (cards == null) { deckDueCount.textContent = ''; return; }
-        deckDueCount.textContent = cards.length === 1 ? '1 card due' : `${cards.length} cards due`;
+        const stats = deckName ? deckStatsByName[deckName] : null;
+        if (!stats) { deckDueCount.textContent = ''; return; }
+        const total = (stats.new_count || 0) + (stats.learn_count || 0) + (stats.review_count || 0);
+        deckDueCount.textContent = total === 0 ? 'Nothing to study right now'
+            : total === 1 ? '1 card to study' : `${total} cards to study`;
     }
 
     // --- AnkiConnect Helper (thin wrapper over the shared AnkiClient) ---
@@ -266,6 +270,22 @@ document.addEventListener('DOMContentLoaded', () => {
         });
 
         refreshFooterCountsForSelectedDeck();
+        refreshDueCount(deckSelector.value);
+    }
+
+    // getDeckStats for every deck in one call. Anki hides an empty "Default"
+    // deck, and some AnkiConnect builds then fail the whole batch for it — so
+    // on an API-level error, ask once more without it.
+    async function fetchDeckStats(names) {
+        try {
+            return await AnkiClient.invoke('getDeckStats', { decks: names });
+        } catch (error) {
+            if (AnkiClient.classifyError(error) || !names.includes('Default')) return {};
+            try {
+                return await AnkiClient.invoke('getDeckStats',
+                    { decks: names.filter(n => n !== 'Default') });
+            } catch (_) { return {}; }
+        }
     }
 
     // Build the deck dropdown with per-deck queue counts pulled from
@@ -281,6 +301,13 @@ document.addEventListener('DOMContentLoaded', () => {
             opt.dataset.deckName = name;
             deckSelector.appendChild(opt);
         });
+
+        // Restore the saved deck before anything slow: until this runs the
+        // selector sits on its first option, and Start would save that.
+        const saved = await chrome.storage.local.get('selectedDeck');
+        if (saved.selectedDeck && deckNames.includes(saved.selectedDeck)) {
+            deckSelector.value = saved.selectedDeck;
+        }
 
         // Create tab has its own deck target (defaults to the review deck).
         const createDeckSelector = document.getElementById('create-deck-selector');
@@ -298,8 +325,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 chrome.storage.local.set({ createDeck: createDeckSelector.value });
         }
 
-        const stats = await invokeAnkiConnect('getDeckStats', { decks: deckNames });
-        applyDeckStats(stats, deckNames);
+        // Counts are decoration — don't hold the rest of the popup up for them.
+        fetchDeckStats(deckNames).then(stats => applyDeckStats(stats, deckNames));
     }
 
     // --- Initialization ---
@@ -341,9 +368,9 @@ document.addEventListener('DOMContentLoaded', () => {
             const now = new Date();
             const logicalDate = new Date(now.getTime() - 4 * 60 * 60 * 1000).toDateString();
             const count = (data.dailyStats.date === logicalDate) ? data.dailyStats.count : 0;
-            dailyStatsEl.textContent = `📊 ${count}`;
+            dailyStatsEl.textContent = `${count} today`;
         } else {
-            dailyStatsEl.textContent = `📊 0`;
+            dailyStatsEl.textContent = '0 today';
         }
 
         if (data.selectedDeck) deckSelector.value = data.selectedDeck;
@@ -451,7 +478,10 @@ document.addEventListener('DOMContentLoaded', () => {
             const totalSec = (parseInt(lockdownMinutes.value, 10) || 0) * 60
                            + (parseInt(lockdownSeconds.value, 10) || 0);
             if (totalSec < 60) {
-                alert("Lockdown timer must be at least 60 seconds.");
+                lockdownMinutes.setCustomValidity('The interval must be at least 1 minute.');
+                lockdownMinutes.reportValidity();
+                lockdownMinutes.addEventListener('input',
+                    () => lockdownMinutes.setCustomValidity(''), { once: true });
                 return;
             }
         }
@@ -527,7 +557,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (isTimerRunning) {
             if (lockdownActive) {
                 scheduleNudged = false;
-                statusText.textContent = "⚠️ Card on screen";
+                statusText.textContent = "Card on screen";
                 statusText.title = "A session is active. Finish the cards on screen.";
                 statusDot.className = 'status-dot';
                 statusDot.style.backgroundColor = "#FF9800"; // Orange
@@ -557,8 +587,8 @@ document.addEventListener('DOMContentLoaded', () => {
                     // prose ("Focus Mode on · reprieve — resumes in …") buried
                     // the clock; detail lives in the tooltip now.
                     statusText.textContent = timeLeft > 0
-                        ? `🔒 Next Focus ${clock}${lockdownDebt ? ' · 2×' : ''}`
-                        : '🔒 Focus resuming…';
+                        ? `Next Focus ${clock}${lockdownDebt ? ' · 2×' : ''}`
+                        : 'Focus resuming…';
                     statusText.title = lockdownDebt
                         ? 'Focus is on break. Time until the next card session, which runs at 2× cards (Emergency Unlock debt).'
                         : 'Focus is on break. Time until the next card session starts.';
@@ -1172,7 +1202,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         if (changes.dailyStats) {
             const newData = changes.dailyStats.newValue;
-            if (dailyStatsEl && newData) dailyStatsEl.textContent = `📊 ${newData.count}`;
+            if (dailyStatsEl && newData) dailyStatsEl.textContent = `${newData.count} today`;
         }
     });
 
