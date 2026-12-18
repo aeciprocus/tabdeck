@@ -1955,11 +1955,14 @@
 
             const span = document.createElement('span');
             try {
-                katex.render(tex, span, {
+                // Not katex.render(): KaTeX disables it on pages without a
+                // doctype (quirks mode) and the card would show raw TeX.
+                // This is the same DOM build render() does, minus that check.
+                span.appendChild(katex.__renderToDomTree(tex, {
                     displayMode: m.d.display,
                     throwOnError: false,
                     strict: 'ignore',
-                });
+                }).toNode());
             } catch (e) {
                 // Last-resort fallback: leave the raw TeX visible rather than
                 // silently dropping it.
