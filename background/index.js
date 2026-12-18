@@ -142,11 +142,13 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
             const ok = await invokeAnkiConnectOk('updateNoteFields', {
                 note: { id: request.noteId, fields: request.fields || {} }
             });
+            // Answer first so the editor closes at once; the re-render waits
+            // for any fetch already running instead of being dropped by it.
+            sendResponse({ ok });
             if (ok) {
                 await new Promise(r => setTimeout(r, 150));
-                await fetchAndShowCard();
+                await fetchAndShowCard(null, { wait: true });
             }
-            sendResponse({ ok });
         }
         else if (request.type === MSG.CANCEL_AUTO_RESUME) {
             await chrome.alarms.clear(autoResumeAlarmName);

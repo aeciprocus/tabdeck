@@ -201,7 +201,7 @@
     $('#copy-code-btn').addEventListener('click', async () => {
         try {
             await navigator.clipboard.writeText('2055492159');
-            $('#copy-code-btn').textContent = 'Copied ✓';
+            $('#copy-code-btn').textContent = 'Copied';
             setTimeout(() => { $('#copy-code-btn').textContent = 'Copy'; }, 1500);
         } catch (e) { /* clipboard unavailable; the code is visible to type */ }
     });

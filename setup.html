@@ -131,7 +131,7 @@
 
     <section data-screen="welcome" hidden>
         <h1>Welcome to TabDeck</h1>
-        <p>Review and create Anki cards without leaving your browser. Setup takes about two minutes.</p>
+        <p>Review and create Anki cards without leaving your browser. Setup takes about two minutes if Anki is installed.</p>
         <button id="get-started" class="btn btn-primary">Get started</button>
     </section>
 
@@ -141,7 +141,7 @@
     </section>
 
     <section data-screen="unreachable" hidden>
-        <h1>Let's connect to Anki</h1>
+        <h1>Connect to Anki</h1>
         <ol class="steps">
             <li><b>Install Anki</b> (the free desktop app) if you haven't yet.
                 <a href="https://apps.ankiweb.net/" target="_blank" rel="noopener">apps.ankiweb.net</a></li>
@@ -184,7 +184,7 @@
         </div>
         <div id="denied-slow" hidden>
             <h1>Access was declined</h1>
-            <p>Someone clicked <b>No</b> in Anki's dialog. No problem: ask again and choose <b>Yes</b> this time.</p>
+            <p><b>No</b> was clicked in Anki's dialog. Ask again and choose <b>Yes</b>.</p>
             <button id="denied-retry-slow" class="btn btn-primary">Request access again</button>
         </div>
     </section>
@@ -199,7 +199,7 @@
     </section>
 
     <section data-screen="profile" hidden>
-        <h1>Almost there: open your Anki profile</h1>
+        <h1>Open your Anki profile</h1>
         <p>Anki is running but no collection is loaded. Switch to Anki and choose your profile (or close whatever dialog is holding it up).</p>
         <p class="caption"><span class="spinner"></span>This page will continue automatically.</p>
     </section>
@@ -217,7 +217,7 @@
     </section>
 
     <section data-screen="done" hidden>
-        <h1>✓ Connected to Anki</h1>
+        <h1>Connected to Anki</h1>
         <p id="done-version" class="muted"></p>
         <label class="deck-label" for="deck-picker">Default deck for review sessions</label>
         <select id="deck-picker"></select>

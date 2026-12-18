@@ -5,6 +5,8 @@ you can jump straight to it in your editor. Internal code comments, console
 logs, and dev-only docs are not included; this is only what actually renders
 on screen.
 
+**Out of date:** the popup, setup and overlay wording changed on 2026-12-17 and this file has not been regenerated.
+
 Updated 2026-07-27 with your copy pass. The Emergency Unlock confirmation
 dialog (§16) is now standardized to the same wording across all three
 surfaces (popup, classic overlay, v2 overlay).

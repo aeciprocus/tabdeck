@@ -894,7 +894,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     // still beats no report at all.
                     chrome.tabs.create({ url: href });
                     reportBtn.textContent = copied
-                        ? '✓ Copied, paste it in' : 'Opened, see console for details';
+                        ? 'Copied. Paste it into the form.' : 'Opened, see console for details';
                     setTimeout(() => {
                         reportBtn.textContent = 'Report a bug';
                         reportBtn.disabled = false;
@@ -912,7 +912,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 try {
                     report = await Diagnostics.collect();
                     btn.textContent = (await copyText(JSON.stringify(report, null, 2)))
-                        ? '✓ Copied to clipboard'
+                        ? 'Copied to clipboard'
                         : 'Copy blocked, logged to console';
                 } catch (e) {
                     btn.textContent = 'Could not collect, see console';

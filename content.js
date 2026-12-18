@@ -2137,9 +2137,9 @@
                             status.textContent = 'Save failed, is Anki open?';
                             return;
                         }
-                        // Background re-fetches the card; the incoming
-                        // SHOW_CARD re-render replaces this editor.
-                        status.textContent = 'Saved ✓';
+                        // Saved. The background re-fetches the card and its
+                        // SHOW_CARD re-render shows the new text.
+                        panel.remove();
                     }
                 );
             } catch (err) {

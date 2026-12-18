@@ -413,7 +413,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const okCount = (ids || []).filter(Boolean).length;
             if (okCount === 0) throw new Error('Anki rejected the notes (addNotes returned no ids).');
 
-            setStatus(`✓ Created ${okCount} card${okCount === 1 ? '' : 's'} in "${deck}".` +
+            setStatus(`Created ${okCount} card${okCount === 1 ? '' : 's'} in "${deck}".` +
                 (okCount < notes.length ? `\n${notes.length - okCount} failed, check Anki.` : '') +
                 '\nDraw new masks to make more, or close this tab.', 'ok');
         } catch (e) {
