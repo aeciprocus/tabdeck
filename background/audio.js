@@ -66,6 +66,10 @@ export async function playChime() {
 // In-memory is fine — a worker restart replaying once is harmless.
 let lastAutoplayKey = null;
 
+// A rated card that comes back (Again, or the last learning card) is a new
+// showing and plays again, as it does in Anki.
+export function resetAutoplayDedupe() { lastAutoplayKey = null; }
+
 // Fired by the content script when a card side renders.
 export async function autoplayCardAudio(cardId, side, filenames) {
     const key = `${cardId}:${side}`;

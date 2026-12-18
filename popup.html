@@ -18,7 +18,7 @@
             --radius: 4px;
         }
 
-        /* ADD THIS: Dark Mode Overrides (Notion Dark Palette) */
+        /* Dark mode overrides */
         body.dark-mode {
             --bg: #191919;
             --text: #d4d4d4;
@@ -40,7 +40,6 @@
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, "Apple Color Emoji", Arial, sans-serif;
             width: 360px;
             margin: 0;
-            /* CHANGE THIS LINE (was 32px) */
             padding: 0 0 40px 0; 
             background-color: var(--bg);
             color: var(--text);
@@ -240,7 +239,7 @@
         }
         .btn-danger:hover { background: rgba(212, 76, 71, 0.05); }
 
-        /* --- FIX: Dark Mode Button Overrides --- */
+        /* --- Dark mode buttons --- */
         body.dark-mode .btn-primary {
             background: #2e2e2e; /* Dark Grey instead of White */
             color: white;        /* Keep text white */
@@ -251,7 +250,7 @@
             background: #404040;
         }
 
-        /* Optional: Makes the secondary buttons dark too, so they aren't blinding white */
+        /* Secondary buttons go dark too */
         body.dark-mode .btn {
             background: #2e2e2e;
             border-color: #444;
@@ -412,9 +411,6 @@
         .kbd-row span:last-child {
             color: var(--text-secondary);
         }
-    </style>
-</head>
-    <style>
         /* --- Sync Button --- */
         #sync-btn {
             background: none; border: none; cursor: pointer;
@@ -458,6 +454,7 @@
         body.dark-mode .count-learn  { background: #ef5a5a; }
         body.dark-mode .count-review { background: #34d970; }
     </style>
+</head>
 <body>
 
     <div class="nav-tabs" role="tablist">

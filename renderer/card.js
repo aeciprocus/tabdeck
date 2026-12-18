@@ -99,8 +99,10 @@
             /<anki-mathjax\b([^>]*)>([\s\S]*?)<\/anki-mathjax>/gi,
             (_m, attrs, inner) => {
                 const isBlock = /\bblock\s*=\s*["']?\s*true\s*["']?/i.test(attrs);
-                const tex = inner.replace(/<[^>]+>/g, '').replace(/&amp;/g, '&')
-                                 .replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+                // Entities stay encoded: the HTML parser turns them back into
+                // plain characters inside the text node, whereas decoding them
+                // here would let "&lt;img ...&gt;" become real markup.
+                const tex = inner.replace(/<[^>]+>/g, '');
                 return isBlock ? `\\[${tex}\\]` : `\\(${tex}\\)`;
             }
         );
@@ -142,11 +144,31 @@
     }
 
     function clozeExpectedAnswer(fieldValue, ord) {
+        // Clozes can nest ("{{c1::Canberra was {{c2::founded}} in 1913}}"), so
+        // match braces instead of stopping at the first "}}".
+        const src = String(fieldValue || '');
         const answers = [];
-        const re = /\{\{c(\d+)::([\s\S]*?)\}\}/g;
-        let m;
-        while ((m = re.exec(String(fieldValue || ''))) !== null) {
-            if (parseInt(m[1], 10) === (ord + 1)) answers.push(m[2].split('::')[0]);
+        const stack = [];
+        const open = /\{\{c(\d+)::/y;
+        for (let i = 0; i < src.length;) {
+            open.lastIndex = i;
+            const m = open.exec(src);
+            if (m) { stack.push({ num: parseInt(m[1], 10), start: i + m[0].length }); i += m[0].length; continue; }
+            if (stack.length && src.startsWith('}}', i)) {
+                const top = stack.pop();
+                if (top.num === ord + 1) {
+                    // Inner clozes contribute their text; a "::hint" does not.
+                    let body = src.slice(top.start, i), prev;
+                    do {
+                        prev = body;
+                        body = body.replace(/\{\{c\d+::([^{}]*?)(?:::[^{}]*?)?\}\}/g, '$1');
+                    } while (body !== prev);
+                    answers.push(body.split('::')[0]);
+                }
+                i += 2;
+                continue;
+            }
+            i++;
         }
         return answers.map(stripFieldToPlainText).filter(Boolean).join(', ');
     }
@@ -217,7 +239,9 @@
         const span = (cls, text) => text ? `<span class="${cls}">${escapeHTML(text)}</span>` : '';
         let typedLine = '';
         let expectedLine = '';
-        const ops = diffChars(typed, expected);
+        // By code point, not UTF-16 unit: two emoji that share a high surrogate
+        // would otherwise be split across spans and render as broken boxes.
+        const ops = diffChars(Array.from(typed), Array.from(expected));
         if (!ops) {
             typedLine = span('typeBad', typed || '(nothing typed)');
             expectedLine = span('typeMissed', expected);
@@ -483,15 +507,26 @@
         for (const node of nodes) {
             if (!mathRe.test(node.nodeValue)) { mathRe.lastIndex = 0; continue; }
             mathRe.lastIndex = 0;
-            const span = document.createElement('span');
-            span.innerHTML = node.nodeValue.replace(mathRe, (_, inline, display, display2, inline2) => {
+            // Only KaTeX's own output is parsed as HTML. The text around the
+            // formulas goes back in as text — re-parsing the whole node would
+            // turn a literal "a < b" in the card into markup.
+            const text = node.nodeValue;
+            const frag = document.createDocumentFragment();
+            let last = 0;
+            for (const m of text.matchAll(mathRe)) {
+                const [whole, inline, display, display2, inline2] = m;
                 const tex = inline ?? inline2 ?? display ?? display2 ?? '';
                 const displayMode = !(inline ?? inline2);
+                frag.append(text.slice(last, m.index));
                 try {
-                    return katex.renderToString(tex, { displayMode, throwOnError: false });
-                } catch (_) { return tex; }
-            });
-            node.replaceWith(...span.childNodes);
+                    const holder = document.createElement('span');
+                    holder.innerHTML = katex.renderToString(tex, { displayMode, throwOnError: false });
+                    frag.append(...holder.childNodes);
+                } catch (_) { frag.append(tex); }
+                last = m.index + whole.length;
+            }
+            frag.append(text.slice(last));
+            node.replaceWith(frag);
         }
     }
 

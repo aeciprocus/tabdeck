@@ -121,6 +121,10 @@
         destroySandbox();
         sandboxNonce = crypto.randomUUID();
         const frame = document.createElement('iframe');
+        // Same flags as the manifest's sandbox CSP for card.html. That CSP
+        // only covers card.html itself; the attribute stays with the frame, so
+        // deck script that navigates the frame elsewhere is still sandboxed.
+        frame.setAttribute('sandbox', 'allow-scripts allow-modals');
         frame.src = `../renderer/card.html#${sandboxNonce}`;
         cardArea.appendChild(frame);
         sandboxFrame = frame;

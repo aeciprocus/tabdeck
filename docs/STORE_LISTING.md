@@ -43,7 +43,7 @@ terminates in a review.
 >   conditions** the user is prompted to review. These are review prompts the
 >   user configures for themselves and consents to in advance — not a website
 >   blocker. They surface due cards and clear as soon as the user's own review
->   quota is met, and Emergency Unlock is always available.
+>   quota is met, and Emergency Unlock ends a session early.
 > - Card creation, including image occlusion, adds material to the same
 >   collection that is then reviewed.
 >
@@ -60,8 +60,9 @@ terminates in a review.
 >
 > **Passive mode** floats a card over the page at an interval you choose.
 > **Focus mode** commits you to a quota: the page stays covered until you
-> finish your cards, with one 15-second break per session and Emergency
-> Unlock always available (your next session costs 2× cards if you use it).
+> finish your cards, with one 15-second break per session. Emergency Unlock
+> ends a session early; the next one is then 2× the cards and has to be
+> finished before you can skip again.
 > Paint a weekly **schedule** and Focus engages itself during the blocks you
 > filled, or set up **site gates** so a time-sink site costs N cards for M
 > minutes. You can also create from anywhere: add notes from the popup, or
@@ -70,17 +71,23 @@ terminates in a review.
 > math, night mode, and your note types' styling all work as they do in Anki.
 >
 > The extension talks only to Anki on your own computer (127.0.0.1). No
-> accounts, no analytics, no servers, and cards render in an isolated
-> sandbox, so they're never injected into the pages you visit.
+> accounts, no analytics, no servers. Cards are drawn in a closed container
+> that the page you're on can't read, with scripts, forms and event handlers
+> stripped first. Decks that need their own JavaScript can instead run in an
+> isolated sandbox ("Full deck support" in Settings).
 >
 > The focus features are self-commitment tools: you set every rule, you
-> consent before anything can lock, Emergency Unlock is always one click
-> away, and disabling or uninstalling the extension always ends everything
+> consent before anything can lock, Emergency Unlock ends a session early,
+> and disabling or uninstalling the extension always ends everything
 > immediately.
 >
 > Requires the free desktop Anki app plus the AnkiConnect add-on (code
 > 2055492159). First-run setup walks you through both and verifies the
 > connection live.
+>
+> Anki® is a registered trademark of Ankitects. TabDeck is not affiliated
+> with or endorsed by Anki. TabDeck is free and open source (AGPL-3.0):
+> https://github.com/aeciprocus/tabdeck
 
 ## Permission justifications (privacy tab, one per declared permission)
 
@@ -91,7 +98,7 @@ terminates in a review.
 | `storage` | Persists the user's settings (deck, timers, schedule, site lists) and transient session state, locally only. |
 | `alarms` | Drives the user's own review timers: passive-mode intervals, focus break countdowns, and a 1-minute schedule check. |
 | `tabs` | Opens the extension's own pages (setup, editor), shows the review overlay on the tab the user is viewing, and keeps the focus overlay consistent across the user's tabs. URLs are compared locally against the user's own white/blacklist; nothing is recorded. |
-| `contextMenus` | Adds the two "Image Occlusion" right-click entries. |
+| `contextMenus` | Adds three right-click entries: Image Occlusion from an image, Image Occlusion from a screenshot of the page, and Add note from the selected text. |
 | `offscreen` | Plays card audio (an MV3 service worker cannot play sound). |
 | `unlimitedStorage` | Media-heavy cards (audio) can briefly exceed the default storage quota in the current rendering path. *(Planned for removal once the sandboxed renderer fully replaces the legacy path; media will then transfer in memory instead of storage.)* |
 
@@ -101,6 +108,12 @@ terminates in a review.
   unrelated purposes, not used for creditworthiness. Remote code: **none**
   (KaTeX and the chime are bundled; deck-template JS runs only inside the
   extension's own sandboxed page, it is user data, not extension code).
+- Handled on the device, only when the user asks, and sent only to their
+  local Anki: the text they selected ("Add note from selection"), a
+  screenshot of the visible tab or the image they right-clicked (Image
+  Occlusion), and that page's address, saved in the new note's Sources field.
+  The User Data FAQ counts local handling, so say this in the form rather
+  than "handles no user data".
 
 ## Review notes (the free-text box reviewers actually read)
 
@@ -110,10 +123,16 @@ terminates in a review.
 > - `"sandbox"` + `'unsafe-eval'` in the sandbox CSP: Anki decks are user data
 >   that may contain scripts; they execute exclusively inside the
 >   manifest-sandboxed page (unique opaque origin, no chrome.* / storage /
->   cookies), which is the documented purpose of the sandbox key. Card content
->   is never injected into web pages.
-> - The content script (~200 lines, readable in one sitting) only mounts and
->   positions the overlay iframe; card data never enters page context.
+>   cookies), which is the documented purpose of the sandbox key. That page
+>   is used when the user turns on "Full deck support".
+> - By default the content script draws the card itself, inside a closed
+>   shadow root on the page. Deck scripts never run on that path: card HTML is
+>   stripped of scripts, forms, frames and event handlers first, and the note
+>   type's CSS is inserted as text. The content script is large (about 3,300
+>   lines) because it holds this renderer; KaTeX is bundled with it for math.
+> - The extension does nothing without desktop Anki and the AnkiConnect
+>   add-on (code 2055492159) running. To test: install Anki, add the add-on,
+>   restart Anki, then follow the setup page the extension opens.
 > - Single purpose: everything here is a review surface for the user's own
 >   Anki collection. The focus/schedule/site-gate features are not a website
 >   blocker sold alongside a flashcard app — they are review prompts whose
@@ -140,8 +159,10 @@ terminates in a review.
 - [ ] Phase 2 cutover done (legacy path removed, KaTeX out of content_scripts).
       Resolves the `unlimitedStorage` drop and shrinks the content script to
       its final reviewable size.
-- [ ] Permission drop applied (`unlimitedStorage`; `activeTab` removed 2026-12-17) + manifest
-      version bump.
+- [ ] Permission drop applied (`unlimitedStorage`; `activeTab` removed 2026-12-17).
+      Manifest is at 2.7 (2.6 was submitted 2026-07-27; the store refuses a
+      repeated version). `dist/tabdeck-v2.6.zip` is the July build: do not
+      upload it, run `tools/package.sh` again.
 - [ ] Privacy policy hosted at a public URL; email filled in both docs.
 - [ ] `tools/package.sh` zip uploaded from a tagged commit; tag matches
       manifest version.

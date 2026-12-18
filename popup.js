@@ -37,8 +37,8 @@ document.addEventListener('DOMContentLoaded', () => {
     
     // Checkboxes
     const alwaysOnCheckbox = document.getElementById('always-on-checkbox');
-    const autoResumeCheckbox = document.getElementById('auto-resume-checkbox'); // NEW
-    const autoResumeDelay = document.getElementById('auto-resume-delay');       // NEW
+    const autoResumeCheckbox = document.getElementById('auto-resume-checkbox');
+    const autoResumeDelay = document.getElementById('auto-resume-delay');
     const whitelistInput = document.getElementById('whitelist-input');
     const blacklistInput = document.getElementById('blacklist-input');
     const modelSelector = document.getElementById('model-selector');
@@ -340,25 +340,16 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // --- Initialization ---
     async function initialize() {
-        await populateDeckPicker();
-
-        const modelNames = await invokeAnkiConnect('modelNames');
-        if (modelNames) {
-            modelSelector.innerHTML = '';
-            modelNames.forEach(name => {
-                const opt = document.createElement('option');
-                opt.value = name;
-                opt.textContent = name;
-                modelSelector.appendChild(opt);
-            });
-        }
-
+        // Saved settings first, Anki second. The two Anki calls below can take
+        // a long time when Anki is busy or closed; restoring after them left
+        // the popup on defaults and empty site lists in the meantime, and an
+        // edit made then overwrote what was saved.
         const data = await chrome.storage.local.get([
             'selectedDeck', 'timerMinutes', 'timerSeconds', 'isTimerRunning',
             'lockdownEnabled', 'lockdownTimerMinutes', 'lockdownTimerSeconds',
             'cardsPerLockdown', 'lockdownActive', 'lockdownCardsCompleted',
             'lockdownTotalCards', 'alwaysOnLockdown',
-            'autoResumeLockdown', 'autoResumeDelay', // NEW
+            'autoResumeLockdown', 'autoResumeDelay',
             'dailyStats',
             'lockdownWhitelist', 'blacklistEntries'
         ]);
@@ -382,11 +373,6 @@ document.addEventListener('DOMContentLoaded', () => {
             dailyStatsEl.textContent = '0 today';
         }
 
-        if (data.selectedDeck) deckSelector.value = data.selectedDeck;
-        refreshDueCount(deckSelector.value);
-        // Setting deckSelector.value doesn't fire a change event, so we have
-        // to repaint the footer counts manually for the restored deck.
-        refreshFooterCountsForSelectedDeck();
         if (data.timerMinutes !== undefined) timerMinutes.value = data.timerMinutes;
         if (data.timerSeconds !== undefined) timerSeconds.value = data.timerSeconds;
         if (data.lockdownTimerMinutes !== undefined) lockdownMinutes.value = data.lockdownTimerMinutes;
@@ -395,8 +381,8 @@ document.addEventListener('DOMContentLoaded', () => {
         
         // Load checkbox states
         if (data.alwaysOnLockdown !== undefined) alwaysOnCheckbox.checked = data.alwaysOnLockdown;
-        if (data.autoResumeLockdown !== undefined) autoResumeCheckbox.checked = data.autoResumeLockdown; // NEW
-        if (data.autoResumeDelay !== undefined) autoResumeDelay.value = data.autoResumeDelay; // NEW
+        if (data.autoResumeLockdown !== undefined) autoResumeCheckbox.checked = data.autoResumeLockdown;
+        if (data.autoResumeDelay !== undefined) autoResumeDelay.value = data.autoResumeDelay;
         if (whitelistInput && Array.isArray(data.lockdownWhitelist)) {
             whitelistInput.value = data.lockdownWhitelist.join('\n');
         }
@@ -411,6 +397,26 @@ document.addEventListener('DOMContentLoaded', () => {
 
         // Start the live timer immediately
         startLiveStatusUpdates();
+
+        // Everything that needs Anki.
+        await populateDeckPicker();
+
+        const modelNames = await invokeAnkiConnect('modelNames');
+        if (modelNames) {
+            modelSelector.innerHTML = '';
+            modelNames.forEach(name => {
+                const opt = document.createElement('option');
+                opt.value = name;
+                opt.textContent = name;
+                modelSelector.appendChild(opt);
+            });
+        }
+
+        if (data.selectedDeck) deckSelector.value = data.selectedDeck;
+        refreshDueCount(deckSelector.value);
+        // Setting deckSelector.value doesn't fire a change event, so we have
+        // to repaint the footer counts manually for the restored deck.
+        refreshFooterCountsForSelectedDeck();
     }
 
     // --- Core Functions ---
@@ -565,12 +571,15 @@ document.addEventListener('DOMContentLoaded', () => {
         // Reflect outstanding skip-debt on the Emergency Unlock button: it's
         // disabled until the penalty session is completed.
         if (emergencyUnlockBtn) {
-            emergencyUnlockBtn.disabled = !!lockdownDebt;
-            emergencyUnlockBtn.style.opacity = lockdownDebt ? '0.5' : '';
-            emergencyUnlockBtn.style.cursor = lockdownDebt ? 'not-allowed' : '';
+            // Also disabled when no session is on screen: there is nothing
+            // to skip, and the background ignores the request.
+            const off = !!lockdownDebt || !lockdownActive;
+            emergencyUnlockBtn.disabled = off;
+            emergencyUnlockBtn.style.opacity = off ? '0.5' : '';
+            emergencyUnlockBtn.style.cursor = off ? 'not-allowed' : '';
             emergencyUnlockBtn.title = lockdownDebt
                 ? "Locked: finish your 2× penalty session to earn back the skip"
-                : "";
+                : (!lockdownActive ? "Available while a Focus session is on screen" : "");
         }
 
         // While a locked schedule is forcing a block, Stop Focus / Switch-to-
@@ -578,6 +587,19 @@ document.addEventListener('DOMContentLoaded', () => {
         const schedReprieved = scheduleEmergencyUntil && Date.now() < scheduleEmergencyUntil;
         const stopBlocked = !schedReprieved && isBlackNow(focusSchedule);
         renderScheduleNote(focusSchedule, schedReprieved);
+        // The deck is fixed for the block too: a finished deck frees it, so
+        // switching to an empty one would be a way out.
+        if (deckSelector) {
+            deckSelector.disabled = stopBlocked;
+            deckSelector.title = stopBlocked ? 'The deck is fixed while a scheduled block is running.' : '';
+        }
+        // Same for the whitelist: a listed site is exempt from the block.
+        const wlAdd = document.getElementById('wl-add-current');
+        [whitelistInput, wlAdd].forEach(el => {
+            if (!el) return;
+            el.disabled = stopBlocked;
+            el.title = stopBlocked ? 'The whitelist is fixed while a scheduled block is running.' : '';
+        });
         [stopLockdownBtn, startPassiveBtn].forEach(btn => {
             if (!btn) return;
             btn.disabled = stopBlocked;
@@ -993,14 +1015,19 @@ document.addEventListener('DOMContentLoaded', () => {
     // Blacklist: array of { pattern, quota, durationMinutes }.
     // Accepts a pasted URL or host and keeps the bare domain: no scheme, path,
     // port, "www." or "*." prefix. Anything that isn't a hostname is dropped.
+    // An internationalised name ("bücher.de") is kept in the punycode form
+    // Chrome reports for the page ("xn--bcher-kva.de"), not dropped.
     function normalizeHost(s) {
-        const host = String(s || '')
+        let host = String(s || '')
             .trim()
             .toLowerCase()
             .replace(/^[a-z]+:\/\//, '')
             .replace(/[/?#].*$/, '')
             .replace(/:\d+$/, '')
             .replace(/^(\*\.|www\.)+/, '');
+        if (/[^\x00-\x7f]/.test(host)) {
+            try { host = new URL('http://' + host).hostname; } catch (_) { return ''; }
+        }
         return /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/.test(host) ? host : '';
     }
     function parseWhitelist(text) {
@@ -1048,10 +1075,13 @@ document.addEventListener('DOMContentLoaded', () => {
             _blSaveTimer = setTimeout(() => {
                 const entries = parseBlacklist(blacklistInput.value);
                 chrome.storage.local.set({ blacklistEntries: entries });
-                // Entries save fine pre-consent but stay inert (background
-                // gate); surface the disclosure so the user knows why.
-                if (entries.length) ensureFocusDisclosure();
             }, 400);
+        });
+        // Entries save fine pre-consent but stay inert (background gate);
+        // surface the disclosure so the user knows why — once they have
+        // finished typing, not 400 ms into the first word.
+        blacklistInput.addEventListener('change', () => {
+            if (parseBlacklist(blacklistInput.value).length) ensureFocusDisclosure();
         });
     }
     autoResumeDelay.addEventListener('change', () => {
@@ -1112,7 +1142,11 @@ document.addEventListener('DOMContentLoaded', () => {
         // Block the skip entirely while a skip-debt is still outstanding: the
         // user must complete the (bigger) penalty session before they can bail
         // again. This is what stops chained skips.
-        const { lockdownDebt } = await chrome.storage.local.get('lockdownDebt');
+        const { lockdownDebt, lockdownActive } = await chrome.storage.local.get(['lockdownDebt', 'lockdownActive']);
+        if (!lockdownActive) {
+            statusText.textContent = "Nothing to skip right now.";
+            return;
+        }
         if (lockdownDebt) {
             statusText.textContent = "No skip left. Finish the 2× session first.";
             return;

@@ -30,8 +30,10 @@ and your note types' own styling all work as they do in Anki.
 
 All data stays on your machine. The extension's only network peer is
 AnkiConnect at `http://127.0.0.1:8765` — no accounts, no analytics, no
-servers. Cards render in an isolated sandboxed frame, so they are never
-injected into the pages you visit.
+servers. Cards are drawn in a closed container the page can't read, with
+scripts, forms and event handlers stripped; decks that need their own
+JavaScript can run in an isolated sandboxed frame instead ("Full deck
+support" in Settings).
 
 Full policy: **[PRIVACY.md](PRIVACY.md)**.
 

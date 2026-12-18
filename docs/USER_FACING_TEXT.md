@@ -299,20 +299,6 @@ All three surfaces now show the identical text:
 | Classic overlay | `content.js:1957-1960` |
 | v2 overlay | `overlay/overlay.js:484` (already matched; the other two were changed to match it) |
 
-## 17. Two things I left unchanged, flagging in case they were meant to be edited
-
-- **§6, "About & bug reports"**: your version of that paragraph stopped right after "...browsing
-  history." with no closing punctuation, dropping the trailing "Nothing is sent automatically;
-  you choose what to paste." sentence. Since that's a real privacy reassurance and not just
-  filler, I left it in place rather than guess you meant to delete it. Source is unchanged at
-  `popup.html`'s Help tab.
-- **§10, disclosure page, first bullet**: same pattern; your text stopped right at "...configure
-  yourself" with no period, exactly where the original had ": quotas, schedule, gated sites. It
-  is not parental-control or monitoring software." I kept that tail rather than silently cut a
-  consent-relevant line.
-
-Say the word if either of those actually should be shortened and I'll do it.
-
 ## 18. Naming: "Study mode" everywhere, resolved
 
 The Focus tab's help line now says "Study mode" too, matching the Schedule

@@ -6,14 +6,23 @@
 
 export function urlHostname(url) {
     if (!url) return '';
-    try { return new URL(url).hostname.toLowerCase(); } catch (_) { return ''; }
+    // "youtube.com." (fully-qualified, trailing dot) is the same site.
+    try { return new URL(url).hostname.toLowerCase().replace(/\.+$/, ''); } catch (_) { return ''; }
+}
+
+// Chrome reports internationalised hosts in punycode ("xn--bcher-kva.de"), so
+// a pattern typed as "bücher.de" has to be compared in that form too.
+function toAsciiHost(p) {
+    if (/^[\x00-\x7f]*$/.test(p)) return p;
+    try { return new URL('http://' + p).hostname.toLowerCase(); } catch (_) { return p; }
 }
 
 export function hostMatchesPattern(host, pattern) {
     if (!host || !pattern) return false;
-    const p = String(pattern).trim().toLowerCase().replace(/^(\*\.|www\.)/, '');
+    const p = toAsciiHost(String(pattern).trim().toLowerCase()
+        .replace(/^(\*\.|www\.)/, '').replace(/\.+$/, ''));
     if (!p) return false;
-    const h = String(host).toLowerCase();
+    const h = String(host).toLowerCase().replace(/\.+$/, '');
     // A bare word ("youtube") matches any host with that label.
     if (!p.includes('.')) return h.split('.').includes(p);
     return h === p || h.endsWith('.' + p);

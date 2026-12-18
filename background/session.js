@@ -9,7 +9,7 @@ import {
     answerViaGui, undoViaGui, syncCollection, deckHasAnythingDue, reviewStartFailed
 } from './anki/mirror.js';
 import { processCardMedia } from './anki/media.js';
-import { stopOffscreenAudio } from './audio.js';
+import { stopOffscreenAudio, resetAutoplayDedupe } from './audio.js';
 import { sendMessage, broadcastMessageToAllTabs } from './tabs.js';
 import {
     reviewAlarmName, lockdownAlarmName, autoResumeAlarmName, armScheduleHeartbeat,
@@ -155,16 +155,27 @@ async function doFetchAndShowCard(justAnsweredCardId) {
             // connection cache (kept honest by every call) tells them apart.
             const { ankiState } = await chrome.storage.local.get('ankiState');
             const disconnected = !!ankiState && ankiState.state !== 'CONNECTED';
-            console.log(`SESSION: No card returned (${disconnected ? 'Anki unreachable' : 'deck finished'}).`);
-            // Quitting Anki must not be a way out of Focus: keep the lock and
-            // wait. The overlay asks again every few seconds; Emergency Unlock
-            // still works. (A blacklist gate keeps its grace, see blacklist.js.)
-            if (disconnected && session.lockdownActive && !session.blacklistActiveSession) {
+            // "Connected" is not proof the deck is done either: with no
+            // collection open (Switch Profile, a full sync) AnkiConnect still
+            // answers, every action just fails, and the cache stays CONNECTED.
+            // Only a positive "nothing due" from the quiet stats check counts
+            // as finished. Outside a session that check already ran above and
+            // said something IS due, so a missing card there is unexplained.
+            const finished = !disconnected && inSession
+                && (await deckHasAnythingDue(selectedDeck)) === false;
+            const cantTell = !finished;
+            console.log(`SESSION: No card returned (${disconnected ? 'Anki unreachable' : finished ? 'deck finished' : 'Anki has no card to give right now'}).`);
+            // Quitting Anki (or closing the collection) must not be a way out
+            // of Focus: keep the lock and wait. The overlay asks again every
+            // few seconds; Emergency Unlock still works.
+            if (cantTell && session.lockdownActive && !session.blacklistActiveSession) {
                 await saveQueue([]);
                 await sendMessage(tab.id, { type: MSG.ANKI_WAITING });
                 return;
             }
-            await handleNoCards(tab.id, selectedDeck, { disconnected });
+            // Passive mode: say nothing and let the next tick try again.
+            if (cantTell && !session.lockdownActive) return;
+            await handleNoCards(tab.id, selectedDeck, { disconnected: cantTell });
             return;
         }
 
@@ -283,7 +294,7 @@ async function doAnswerCard(ease, expectedCardId) {
         return;
     }
 
-    const answered = await answerViaGui(ease);
+    const answered = await answerViaGui(ease, answeredCardId);
     if (!answered) {
         console.warn("SESSION: FINAL FAILURE. Could not answer card. Is Anki minimized or stuck?");
         // Force a refresh so the user isn't stuck looking at a stale card
@@ -306,6 +317,7 @@ async function doAnswerCard(ease, expectedCardId) {
     // Advancing to the next card cuts off any audio still playing from the
     // one just answered (mirrors Anki's own reviewer).
     await stopOffscreenAudio();
+    resetAutoplayDedupe();
 
     await recordDailyReview();
 
@@ -327,23 +339,24 @@ async function doAnswerCard(ease, expectedCardId) {
                 return;
             }
 
-            await removeLockdownOverlay();
-            // Completing a session pays off any outstanding skip debt, so the
-            // next session returns to the normal quota and Emergency Unlock is
-            // available again.
-            await updateSession({ lockdownCardsCompleted: 0, lockdownActive: false, lockedTabId: null, lockdownDebt: false });
-
-            // Arm the next break timer BEFORE syncing. Sync is a slow round-trip to
-            // AnkiWeb and an MV3 service worker can be killed mid-await; if that
-            // happened after this point but before the alarm was created, Focus
-            // would be left running with no pending session and no way to recover
-            // until the schedule block ended. Creating the alarm first closes that
-            // window (evaluateSchedule's self-heal is the backstop if it slips).
+            // Arm the next break timer FIRST — before the lock is cleared and
+            // before syncing. The schedule heartbeat treats "in a block, no
+            // session on screen, no alarm pending" as a dead Focus and starts a
+            // new session; clearing the lock before the alarm exists left it
+            // exactly that window, and the break was locked again. Sync is a
+            // slow round-trip and an MV3 worker can be killed mid-await, so the
+            // alarm must not wait for it either.
             const focus = await activeFocusSettings();
             const sec = focus.breakSeconds;
             console.log(`SESSION: Lockdown Quota Met. Starting break timer for ${sec} seconds` +
                 (focus.fromProfile ? ` (profile "${focus.profileName}").` : '.'));
             chrome.alarms.create(lockdownAlarmName, { delayInMinutes: sec / 60 });
+
+            await removeLockdownOverlay();
+            // Completing a session pays off any outstanding skip debt, so the
+            // next session returns to the normal quota and Emergency Unlock is
+            // available again.
+            await updateSession({ lockdownCardsCompleted: 0, lockdownActive: false, lockedTabId: null, lockdownDebt: false });
 
             // Lockdown cleared — push the reviews back to AnkiWeb.
             console.log("SESSION: Lockdown finished. Triggering Auto-Sync.");
@@ -391,15 +404,25 @@ async function shouldShowNoCardsToast() {
     return true;
 }
 
+// What a site gate hands out when Anki can't serve cards (closed, busy, no
+// collection open). Same as the grace at the start of a gate in blacklist.js:
+// enough not to trap the user on a blank lock, far less than the earned unlock.
+const GATE_GRACE_MINUTES = 5;
+
 export async function handleNoCards(tabId, deck, { disconnected = false } = {}) {
     // A blacklist-gated session that runs out of cards is DONE reviewing —
     // grant the unlock token instead of tearing down into a state where the
     // very next navigation re-triggers the gate and loops the "finished for
-    // the day" toast forever.
+    // the day" toast forever. That is only earned when the deck really is
+    // finished; if Anki just stopped serving cards, the gate gives its short
+    // grace and comes back.
     const { blacklistActiveSession } = await getSession();
     if (blacklistActiveSession) {
-        console.log(`SESSION: No cards left mid-blacklist-session — unlocking '${blacklistActiveSession.pattern}'.`);
-        await grantBlacklistUnlock(blacklistActiveSession);
+        const grant = disconnected
+            ? { ...blacklistActiveSession, durationMinutes: Math.min(GATE_GRACE_MINUTES, blacklistActiveSession.durationMinutes) }
+            : blacklistActiveSession;
+        console.log(`SESSION: No cards mid-blacklist-session — '${grant.pattern}' open for ${grant.durationMinutes} min.`);
+        await grantBlacklistUnlock(grant);
         await removeLockdownOverlay();
         await saveQueue([]);
         if (await shouldShowNoCardsToast()) {

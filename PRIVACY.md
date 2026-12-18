@@ -49,9 +49,21 @@ requests of their own.
 
 To overlay cards on the page you're viewing (and to enforce the focus features
 you configure), the extension runs on the sites you visit. It does **not**
-read, record, or transmit page content, browsing history, or keystrokes.
-URL hostnames are compared **locally** against the whitelist/blacklist you
-wrote, solely to decide whether a focus overlay should appear.
+record or transmit page content, browsing history, or keystrokes, and it
+reads page content only in the three cases below, each of which you start
+yourself. URL hostnames are compared **locally** against the
+whitelist/blacklist you wrote, solely to decide whether a focus overlay should
+appear.
+
+When you use a right-click entry to make a card, the extension takes what you
+pointed at and puts it into your local Anki, nowhere else:
+
+- **Add note from selection:** the text you selected.
+- **Image Occlusion from this image / from a screenshot of this page:** that
+  image, or a picture of the visible part of the tab.
+- For Image Occlusion, the **address of the page** is saved in the new note's
+  "Sources" field (when the note type has one), so you can find where the
+  image came from.
 
 Cards are drawn in an isolated container (a closed shadow root, or a sandboxed
 frame with "Full deck support" on) that scripts on the page you are visiting
@@ -76,8 +88,9 @@ for URLs, e-mail addresses, and file paths before it is ever stored.
 
 Focus mode, schedules, and site gates are self-commitment tools **you**
 configure and consent to before they can first engage. They are overlays, not
-system-level blocks: Emergency Unlock is always available, and disabling or
-uninstalling the extension always ends them immediately. They monitor nothing
+system-level blocks: Emergency Unlock ends a session early (after using it,
+the next session has to be finished before it can be used again), and
+disabling or uninstalling the extension always ends them immediately. They monitor nothing
 and report to no one.
 
 ## Limited use

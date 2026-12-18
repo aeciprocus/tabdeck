@@ -80,13 +80,25 @@
         if (!info) return [];
         const date = (ms) => ms ? new Date(ms).toLocaleString() : '-';
         const flagName = (FLAGS.find(f => f.n === info.flags) || {}).name || 'None';
-        const due = info.type === 0 ? 'New' : (info.due ? `${info.due}` : '-');
+        // Anki's raw numbers, made readable. `due` is a clock time (epoch
+        // seconds) only for a card in its learning steps; for a review card it
+        // is a day count from the collection's creation date, which this panel
+        // doesn't have — so that row is left out rather than shown as a bare
+        // integer. `interval` is days when positive, SECONDS when negative.
+        const due = info.type === 0 ? 'New'
+            : (info.due > 1e9 ? date(info.due * 1000) : null);
+        const span = (sec) => sec < 60 ? `${sec} s`
+            : sec < 3600 ? `${Math.round(sec / 60)} min`
+            : `${Math.round(sec / 360) / 10} h`;
+        const interval = !info.interval ? '-'
+            : info.interval < 0 ? span(-info.interval)
+            : `${info.interval} day${info.interval === 1 ? '' : 's'}`;
         return [
             ['Deck', info.deckName],
             ['Note type', info.modelName],
             ['Card', info.template || `#${(info.ord ?? 0) + 1}`],
-            ['Due', due],
-            ['Interval', info.interval ? `${info.interval} day${info.interval === 1 ? '' : 's'}` : '-'],
+            ...(due ? [['Due', due]] : []),
+            ['Interval', interval],
             ['Ease', info.factor ? `${Math.round(info.factor / 10)}%` : '-'],
             ['Reviews', String(info.reps ?? 0)],
             ['Lapses', String(info.lapses ?? 0)],

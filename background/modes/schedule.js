@@ -6,7 +6,10 @@
 // tier: a 3-day commitment that also freezes the grid so you can't edit blocks
 // away or un-lock early.
 import { lockdownAlarmName, reviewAlarmName, autoResumeAlarmName } from '../scheduler.js';
-import { startReviewTimer, stopReviewTimer } from '../session.js';
+import { startReviewTimer, stopReviewTimer, saveQueue } from '../session.js';
+import { grantBlacklistUnlock } from './blacklist.js';
+import { broadcastMessageToAllTabs } from '../tabs.js';
+import { MSG } from '../../shared/messages.js';
 import { getSession, updateSession } from '../session-state.js';
 import { isDisclosureAccepted } from '../disclosure.js';
 import { activeFocusSettings } from './focus-settings.js';
@@ -29,6 +32,28 @@ export async function isScheduleStopBlocked() {
     return currentSlotIsBlack(focusSchedule);
 }
 
+// A scheduled block keeps the deck and the whitelist it started with. A
+// finished deck frees the block and a whitelisted site is exempt from it, so
+// being able to change either mid-block would make "pick an empty deck" or
+// "whitelist this site" a one-click way out. The popup disables both controls
+// during a block; this puts things back if they change anyway. Removing a site
+// from the whitelist is allowed — that only makes the block stricter.
+// Returns true if it had to change anything.
+export async function enforceBlockSettings() {
+    const { blockDeck, blockWhitelist, selectedDeck, lockdownWhitelist = [] } =
+        await chrome.storage.local.get(['blockDeck', 'blockWhitelist', 'selectedDeck', 'lockdownWhitelist']);
+    const fix = {};
+    if (blockDeck && blockDeck !== selectedDeck) fix.selectedDeck = blockDeck;
+    if (Array.isArray(blockWhitelist) && Array.isArray(lockdownWhitelist)) {
+        const kept = lockdownWhitelist.filter(h => blockWhitelist.includes(h));
+        if (kept.length !== lockdownWhitelist.length) fix.lockdownWhitelist = kept;
+    }
+    if (!Object.keys(fix).length) return false;
+    if (!(await isScheduleStopBlocked())) return false;
+    await chrome.storage.local.set(fix);
+    return true;
+}
+
 // Reconcile actual Focus state with the schedule. Focus engages during any
 // filled slot whenever a schedule exists — the lock is NOT required for that
 // (the lock only governs whether you may manually stop). Runs every minute, on
@@ -41,6 +66,7 @@ export async function evaluateSchedule() {
 
     const hasSchedule = globalThis.FocusProfiles.scheduleHasAnyBlock(focusSchedule);
     if (!hasSchedule || !selectedDeck) {
+        await chrome.storage.local.remove(['blockDeck', 'blockWhitelist']);
         if (st.scheduleEngaged) {
             await updateSession({ scheduleEngaged: false });
             await stopReviewTimer();
@@ -52,6 +78,7 @@ export async function evaluateSchedule() {
     // accepts the Focus disclosure (the popup opens disclosure.html when a
     // grid is painted pre-consent; this is the enforcement half).
     if (!(await isDisclosureAccepted())) {
+        await chrome.storage.local.remove(['blockDeck', 'blockWhitelist']);
         if (st.scheduleEngaged) {
             await updateSession({ scheduleEngaged: false });
             await stopReviewTimer();
@@ -73,11 +100,23 @@ export async function evaluateSchedule() {
         const alarmAlive = !!st.lockdownActive ||
             !!(await chrome.alarms.get(lockdownAlarmName)) ||
             !!(await chrome.alarms.get(reviewAlarmName));
+        // The deck is fixed for the length of the block (see enforceBlockSettings).
+        const { blockDeck, blockWhitelist, lockdownWhitelist = [] } =
+            await chrome.storage.local.get(['blockDeck', 'blockWhitelist', 'lockdownWhitelist']);
+        if (!blockDeck || !Array.isArray(blockWhitelist)) {
+            await chrome.storage.local.set({
+                blockDeck: blockDeck || selectedDeck,
+                blockWhitelist: Array.isArray(blockWhitelist) ? blockWhitelist : lockdownWhitelist,
+            });
+        }
         if (!st.scheduleEngaged || !alarmAlive) {
             await updateSession({ scheduleEngaged: true }, { lockdownEnabled: true });
             await startReviewTimer();
         }
-    } else if (st.scheduleEngaged) {
+    } else {
+        await chrome.storage.local.remove(['blockDeck', 'blockWhitelist']);
+    }
+    if (!shouldEngage && st.scheduleEngaged) {
         await updateSession({ scheduleEngaged: false });
         await stopReviewTimer();
         await chrome.alarms.clear(autoResumeAlarmName); // don't let auto-resume fight the schedule
@@ -91,11 +130,33 @@ export async function evaluateSchedule() {
 //     engages at 2× cards (lockdownDebt) and can't be skipped until completed.
 //   • If the block ends during the break, the schedule heartbeat tears Focus
 //     down on time, exactly as it would normally.
+const GATE_SKIP_GRACE_MINUTES = 5;
+
 export async function emergencyUnlock() {
-    const [st, { lockdownDebt }] = await Promise.all([
+    const [st, session] = await Promise.all([
         chrome.storage.local.get(['focusSchedule']),
         getSession(),
     ]);
+    const { lockdownDebt } = session;
+
+    // A site gate is not a Focus session: skipping one must not start Focus,
+    // arm a break alarm or charge skip debt to someone who only uses the
+    // blacklist. It opens the gate for the same short grace the gate gives
+    // when Anki is closed, then the site is gated again.
+    if (session.blacklistActiveSession) {
+        await grantBlacklistUnlock({
+            pattern: session.blacklistActiveSession.pattern,
+            durationMinutes: GATE_SKIP_GRACE_MINUTES,
+        });
+        await saveQueue([]);
+        await broadcastMessageToAllTabs({ type: MSG.DISABLE_LOCKDOWN });
+        return;
+    }
+
+    // Nothing is locked, so there is nothing to skip. Without this, a click on
+    // the popup's button while idle would start Focus at 2×.
+    if (!session.lockdownActive) return;
+
     if (lockdownDebt) return; // already owed — can't chain skips
 
     await updateSession({

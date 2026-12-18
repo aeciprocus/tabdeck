@@ -6,6 +6,11 @@
     }
     window.ankiReviewerInitialized = true;
 
+    // This script runs on every page the user opens. Its progress messages
+    // stay out of those pages' consoles unless switched on here.
+    const DEBUG = false;
+    const dlog = (...args) => { if (DEBUG) console.log(...args); };
+
     let shadowHost = null;
     let shadowRoot = null;
     let isLockdownActive = false;
@@ -16,6 +21,25 @@
     // synthetic KeyboardEvents to rate cards otherwise.
     const ignoreKey = (e) => !e.isTrusted || pauseActive;
     let oneByOneInstance = null;
+
+    // A passive card floats over a page the user is still using, and its
+    // shortcuts are ordinary page keys: Space scrolls, "r" and "e" are mail
+    // shortcuts, "!" suspends a note. Listening page-wide meant scrolling an
+    // article could reveal a card and then rate it Good. So outside Focus the
+    // card's keys only act while the pointer is on the card or focus is in it.
+    // During Focus the card is the whole screen and keys always count.
+    let pointerOnCard = false;
+    document.addEventListener('pointerover', (e) => {
+        const path = e.composedPath();
+        pointerOnCard = (!!shadowHost && path.includes(shadowHost))
+            || (!!v2Frame && path.includes(v2Frame));
+    }, true);
+    function cardHasAttention() {
+        if (isLockdownActive || v2Mode === 'lockdown') return true;
+        if (pointerOnCard) return true;
+        const a = document.activeElement;
+        return !!a && (a === shadowHost || a === v2Frame);
+    }
 
     // True if focus is in a host-page input/textarea/contenteditable.
     // Used to suppress our keyboard shortcuts so we don't hijack typing.
@@ -66,7 +90,7 @@
         // extension reload/update orphans every live content script), and
         // chrome://extensions collects warn/error into its Errors panel — where
         // one routine reload buries real failures under a line per open tab.
-        console.log('CONTENT: extension context invalidated, removing overlay (fail-open).');
+        dlog('CONTENT: extension context invalidated, removing overlay (fail-open).');
         try { clearInterval(orphanWatchdog); } catch (_) {}
         try { document.removeEventListener('keydown', blockEscapeKeys, true); } catch (_) {}
         try { document.removeEventListener('keydown', handleSpacebarShortcut, true); } catch (_) {}
@@ -180,8 +204,6 @@
     function processCardMedia(html, card) {
         let processedHtml = html;
 
-        // --- START OF THE FIX ---
-
         // 0. Convert <anki-mathjax> custom elements to LaTeX delimiters so our
         //    KaTeX text-node walker picks them up downstream. Anki uses
         //    `block="true"` for display math; default is inline.
@@ -215,8 +237,10 @@
 
         // 2. Handle legacy [sound:FILENAME] syntax.
         processedHtml = processedHtml.replace(/\[sound:(.+?)\]/g, (_match, filename) => {
-            const decodedFilename = decodeURIComponent(filename);
-            return `<button class="anki-audio-button" data-audio-src="${decodedFilename}">&#9654; Play Audio</button>`;
+            // The literal name, as Anki stores it. Decoding it threw on a
+            // name like "100%.mp3" and the card never rendered; the background
+            // tries the decoded form itself if the literal one isn't found.
+            return `<button class="anki-audio-button" data-audio-src="${escapeHTML(filename)}">&#9654; Play Audio</button>`;
         });
 
         // 3. Replace image src attrs with the data URLs the background fetched.
@@ -240,8 +264,6 @@
             img.removeAttribute('srcset');
             if (!img.getAttribute('alt')) img.setAttribute('alt', decodedSrc);
         });
-
-        // --- END OF THE FIX ---
 
         return tempDiv.innerHTML;
     }
@@ -269,7 +291,7 @@
                 // HTTP at `_anki/<file>` doesn't work — that path isn't served
                 // by AnkiConnect, and even if it were, the offscreen origin
                 // would be subject to CORS.
-                console.log(`CONTENT: Requesting background script to play '${filename}'`);
+                dlog(`CONTENT: Requesting background script to play '${filename}'`);
                 chrome.runtime.sendMessage({ type: 'PLAY_AUDIO_IN_BACKGROUND', filename });
             });
         });
@@ -354,11 +376,31 @@
     // For {{type:cloze:Text}}: the expected answer is the cloze deletion(s)
     // matching this card's ordinal, joined with ", " like Anki joins them.
     function clozeExpectedAnswer(fieldValue, ord) {
+        // Clozes can nest ("{{c1::Canberra was {{c2::founded}} in 1913}}"), so
+        // match braces instead of stopping at the first "}}".
+        const src = String(fieldValue || '');
         const answers = [];
-        const re = /\{\{c(\d+)::([\s\S]*?)\}\}/g;
-        let m;
-        while ((m = re.exec(String(fieldValue || ''))) !== null) {
-            if (parseInt(m[1], 10) === (ord + 1)) answers.push(m[2].split('::')[0]);
+        const stack = [];
+        const open = /\{\{c(\d+)::/y;
+        for (let i = 0; i < src.length;) {
+            open.lastIndex = i;
+            const m = open.exec(src);
+            if (m) { stack.push({ num: parseInt(m[1], 10), start: i + m[0].length }); i += m[0].length; continue; }
+            if (stack.length && src.startsWith('}}', i)) {
+                const top = stack.pop();
+                if (top.num === ord + 1) {
+                    // Inner clozes contribute their text; a "::hint" does not.
+                    let body = src.slice(top.start, i), prev;
+                    do {
+                        prev = body;
+                        body = body.replace(/\{\{c\d+::([^{}]*?)(?:::[^{}]*?)?\}\}/g, '$1');
+                    } while (body !== prev);
+                    answers.push(body.split('::')[0]);
+                }
+                i += 2;
+                continue;
+            }
+            i++;
         }
         return answers.map(stripFieldToPlainText).filter(Boolean).join(', ');
     }
@@ -435,7 +477,9 @@
         const span = (cls, text) => text ? `<span class="${cls}">${escapeHTML(text)}</span>` : '';
         let typedLine = '';
         let expectedLine = '';
-        const ops = diffChars(typed, expected);
+        // By code point, not UTF-16 unit: two emoji that share a high surrogate
+        // would otherwise be split across spans and render as broken boxes.
+        const ops = diffChars(Array.from(typed), Array.from(expected));
         if (!ops) {
             typedLine = span('typeBad', typed || '(nothing typed)');
             expectedLine = span('typeMissed', expected);
@@ -511,7 +555,7 @@
     }
 
     function createShadowDOM() {
-        console.log("CONTENT: createShadowDOM called.");
+        dlog("CONTENT: createShadowDOM called.");
         // A leftover host (from a previous instance of this script) has a
         // closed root we can't reach — replace it.
         document.getElementById('anki-review-container-host')?.remove();
@@ -716,6 +760,7 @@
             if (ignoreKey(e)) return;
             if (!answerEl || answerEl.style.display === 'none') return;
             if (isEditableTarget(eventTarget(e)) || isFieldEditorOpen()) return;
+            if (!cardHasAttention()) return;
             const k = e.key?.toLowerCase();
             if (k === 'n' && !e.ctrlKey && !e.metaKey && !e.altKey) {
                 if (e.shiftKey) revealNext('word');
@@ -1593,7 +1638,7 @@
             // side usually has no .qshape; leaving the previous state would
             // show a button that does nothing.
             revealAnswerBtn.style.display = 'none';
-            console.log('CONTENT: IO card detected but no active shape found (qshape/active class). ' +
+            dlog('CONTENT: IO card detected but no active shape found (qshape/active class). ' +
                         'Reveal Answer hidden, use Reveal All. Overlay sample:',
                         overlay.innerHTML.slice(0, 250));
         }
@@ -1643,7 +1688,7 @@
      * MODIFIED - The persistent <audio> player has been REMOVED as it is no longer needed.
      */
     async function showCard(card, queueSize) { // Make this async!
-        console.log("CONTENT: showCard called...");
+        dlog("CONTENT: showCard called...");
         if (oneByOneInstance) {
             oneByOneInstance.dispose();
             oneByOneInstance = null;
@@ -1707,10 +1752,15 @@
         processedAnswer = typing.answer;
         typeInState = typing.state;
 
+        // The stylesheet carries the note type's own CSS, which comes from the
+        // deck and is not sanitized. It must go in as text: interpolated into
+        // innerHTML, a `</style>` in it would close the tag and the rest would
+        // be parsed as markup in the page the user is visiting.
         shadowRoot.innerHTML = `
-            <style>${internalCSS}</style>
+            <style></style>
             ${buildContainerHTML(processedQuestion, processedAnswer, card, cardClasses, showCardTags === true)}
         `;
+        shadowRoot.querySelector('style').textContent = internalCSS;
         currentCard = card;
 
         wireImageOcclusionControls();
@@ -1755,7 +1805,7 @@
             });
         }
 
-        console.log("CONTENT: Card HTML and CSS injected into Shadow DOM.");
+        dlog("CONTENT: Card HTML and CSS injected into Shadow DOM.");
 
         // Attach listeners to elements *inside the shadow DOM*
         const showAnswerBtn = shadowRoot.getElementById('anki-show-answer-btn');
@@ -1805,7 +1855,7 @@
                 // currentTarget, not target: clicks land on the inner
                 // interval/label spans, which carry no data-ease.
                 const ease = parseInt(e.currentTarget.dataset.ease, 10);
-                console.log(`CONTENT: Answer button clicked. Ease: ${ease}`);
+                dlog(`CONTENT: Answer button clicked. Ease: ${ease}`);
                 
                 // Clean up keyboard listeners before answering
                 removeCardKeyListeners();
@@ -2343,7 +2393,7 @@
     }
 
     function showNoCardsMessage(deck, disconnected = false) {
-        console.log(`CONTENT: showNoCardsMessage called for deck: ${deck}.`);
+        dlog(`CONTENT: showNoCardsMessage called for deck: ${deck}.`);
         if (oneByOneInstance) {
             oneByOneInstance.dispose();
             oneByOneInstance = null;
@@ -2441,7 +2491,7 @@
         // Auto-hide after 6 seconds (optional, but nice)
         setTimeout(hideCard, 6000);
         
-        console.log(`CONTENT: Displayed 'No due cards...' message.`);
+        dlog(`CONTENT: Displayed 'No due cards...' message.`);
     }
 
     // While a session (focus or blacklist) is up, pause any media playing on
@@ -2504,7 +2554,7 @@
     }
 
     function enterLockdownMode() {
-        console.log("CONTENT: Entering LOCKDOWN mode");
+        dlog("CONTENT: Entering LOCKDOWN mode");
         isLockdownActive = true;
         lockPageScroll();
 
@@ -2558,13 +2608,13 @@
             setTimeout(claimIfEmpty, 2200);
         }
 
-        console.log("CONTENT: Lockdown overlay activated - waiting for card");
+        dlog("CONTENT: Lockdown overlay activated - waiting for card");
     }
     /**
      * Exits lockdown mode - removes blocking overlay
      */
     function exitLockdownMode() {
-        console.log("CONTENT: Exiting LOCKDOWN mode");
+        dlog("CONTENT: Exiting LOCKDOWN mode");
         isLockdownActive = false;
         clearTimeout(pauseResumeTimer);
         endPause();
@@ -2580,7 +2630,7 @@
         removeCardKeyListeners();
         releaseBackgroundMedia();
         
-        console.log("CONTENT: Lockdown overlay removed");
+        dlog("CONTENT: Lockdown overlay removed");
     }
 
     /**
@@ -2592,10 +2642,10 @@
             // Block Escape, F5, Ctrl+R, Ctrl+W
             if (e.key === 'Escape' || 
                 e.key === 'F5' || 
-                (e.ctrlKey && (e.key === 'r' || e.key === 'w'))) {
+                ((e.ctrlKey || e.metaKey) && (e.key === 'r' || e.key === 'w'))) {
                 e.preventDefault();
                 e.stopPropagation();
-                console.log("CONTENT: Blocked escape attempt during lockdown");
+                dlog("CONTENT: Blocked escape attempt during lockdown");
             }
         }
     }
@@ -2608,6 +2658,7 @@
         if (!ensureAlive()) return;
         if (!shadowRoot) return;
         if (isEditableTarget(eventTarget(e)) || isFieldEditorOpen()) return;
+        if (!cardHasAttention()) return;
 
         // Only work if answer buttons are visible
         const answerButtons = shadowRoot.getElementById('anki-answer-buttons');
@@ -2628,7 +2679,7 @@
             e.preventDefault();
             e.stopPropagation();
             const ease = keyToEase[e.key];
-            console.log(`CONTENT: Keyboard shortcut ${e.key} pressed, answering with ease: ${ease}`);
+            dlog(`CONTENT: Keyboard shortcut ${e.key} pressed, answering with ease: ${ease}`);
             
             // Clean up listeners before answering
             removeCardKeyListeners();
@@ -2649,6 +2700,7 @@ function handleSpacebarShortcut(e) {
     if (!ensureAlive()) return;
     if (!shadowRoot) return;
     if (isEditableTarget(eventTarget(e)) || isFieldEditorOpen()) return;
+    if (!cardHasAttention()) return;
     // Enter is an alias for Space (matters for type-in cards, where the flow
     // is: type → Enter reveals → Enter/Space rates Good).
     const isSpace = e.key === ' ' || e.code === 'Space';
@@ -2662,7 +2714,7 @@ function handleSpacebarShortcut(e) {
         e.preventDefault();
         e.stopPropagation();
         e.stopImmediatePropagation();
-        console.log('CONTENT: Spacebar pressed, showing answer');
+        dlog('CONTENT: Spacebar pressed, showing answer');
         showAnswerBtn.click();
         return;
     }
@@ -2672,7 +2724,7 @@ function handleSpacebarShortcut(e) {
         e.preventDefault();
         e.stopPropagation();
         e.stopImmediatePropagation();
-        console.log('CONTENT: Space/Enter pressed on answer side, rating Good (3)');
+        dlog('CONTENT: Space/Enter pressed on answer side, rating Good (3)');
         removeCardKeyListeners();
         markAnswered(3);
         chrome.runtime.sendMessage({ type: 'ANSWER_CARD', ease: 3, cardId: currentCard?.cardId });
@@ -3151,6 +3203,9 @@ function handleSpacebarShortcut(e) {
                  ['r', 'e', 'n', 'i'].includes(lower) || e.key === ',' ||
                  !!globalThis.CardMenu?.actionForKey(e)));
         if (!forward) return;
+        // Ctrl/Cmd+Z stays page-wide (a deliberate chord); plain keys need
+        // the card's attention outside Focus.
+        if (!(e.ctrlKey || e.metaKey) && !cardHasAttention()) return;
         e.preventDefault();
         e.stopPropagation();
         v2Poke({
@@ -3162,10 +3217,10 @@ function handleSpacebarShortcut(e) {
     // =================== end RENDERER V2 block ===================
 
     // Initial log to confirm content script injection
-    console.log("CONTENT: Anki Reviewer content script loaded and listening for messages.");
+    dlog("CONTENT: Anki Reviewer content script loaded and listening for messages.");
 
     chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
-        console.log(`CONTENT: Received message from background: '${request.type}'.`);
+        dlog(`CONTENT: Received message from background: '${request.type}'.`);
 
         if (useV2) {
             v2HandleMessage(request);
@@ -3185,7 +3240,7 @@ function handleSpacebarShortcut(e) {
         } else if (request.type === 'ANKI_WAITING') {
             showAnkiWaiting();
         } 
-        // NEW LOCKDOWN HANDLERS
+        // Lockdown handlers
         else if (request.type === 'ENABLE_LOCKDOWN') {
             enterLockdownMode();
         } else if (request.type === 'DISABLE_LOCKDOWN') {
@@ -3213,7 +3268,7 @@ function handleSpacebarShortcut(e) {
         if (!shadowHost || shadowHost.style.display === 'none') return;
         e.preventDefault();
         e.stopPropagation();
-        console.log("CONTENT: Undo shortcut detected (Ctrl/Cmd+Z)");
+        dlog("CONTENT: Undo shortcut detected (Ctrl/Cmd+Z)");
         try {
             chrome.runtime.sendMessage({ type: 'UNDO_ANSWER' });
         } catch (_) {}
@@ -3227,6 +3282,7 @@ function handleSpacebarShortcut(e) {
         if (e.ctrlKey || e.metaKey || e.altKey) return;
         if (isEditableTarget(eventTarget(e)) || isFieldEditorOpen()) return;
         if (!shadowHost || shadowHost.style.display === 'none' || !shadowRoot) return;
+        if (!cardHasAttention()) return;
         if (!ensureAlive()) return;
         // Require a real card (the "finished" toast reuses the container id).
         if (!shadowRoot.getElementById('anki-question')) return;

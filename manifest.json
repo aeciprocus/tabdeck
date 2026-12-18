@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "TabDeck",
   "short_name": "TabDeck",
-  "version": "2.6",
+  "version": "2.7",
   "description": "Review your Anki cards in the tabs where you procrastinate. Requires desktop Anki with the AnkiConnect add-on.",
   "permissions": [
     "storage",
@@ -22,7 +22,7 @@
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
   },
-  "minimum_chrome_version": "112",
+  "minimum_chrome_version": "116",
   "commands": {
     "show-card-now": {
       "description": "Show one Anki card on the current page"

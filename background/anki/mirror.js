@@ -189,7 +189,22 @@ export async function fetchNoteMeta(cardId) {
 // Answer the current card in Anki's GUI. In Anki's reviewer you can't rate a
 // card until you see the back, so if the direct answer fails we try to
 // "Show Answer" first, then answer again. Returns true on success.
-export async function answerViaGui(ease) {
+//
+// guiAnswerCard and guiShowAnswer take no card id: they act on whatever card
+// Anki's reviewer holds right now. If the reviewer has moved since the card
+// was put on screen here (the user rated it in Anki's own window, another
+// client answered, a sync changed the queue), rating would land on a card the
+// user never saw. So ask Anki which card it holds first and refuse on any
+// mismatch — including "can't tell" (Anki busy or not in review). A dropped
+// rating costs the user one more click; a blind one corrupts their scheduling.
+export async function answerViaGui(ease, expectedCardId = null) {
+    if (expectedCardId != null) {
+        const showing = await invokeAnkiConnect('guiCurrentCard');
+        if (!showing || showing.cardId !== expectedCardId) {
+            console.warn(`MIRROR: Not answering — expected card ${expectedCardId}, Anki shows ${showing?.cardId ?? 'none'}.`);
+            return false;
+        }
+    }
     let result = await invokeAnkiConnect('guiAnswerCard', { ease: ease });
 
     if (result !== true) {

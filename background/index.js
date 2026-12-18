@@ -15,7 +15,7 @@ import {
 } from './session.js';
 import { engageLockdownSession } from './modes/lockdown.js';
 import { startBlacklistReview } from './modes/blacklist.js';
-import { isScheduleStopBlocked, evaluateSchedule, emergencyUnlock } from './modes/schedule.js';
+import { isScheduleStopBlocked, evaluateSchedule, emergencyUnlock, enforceBlockSettings } from './modes/schedule.js';
 import { playAudioFiles, stopOffscreenAudio, autoplayCardAudio, controlOffscreenAudio } from './audio.js';
 import { performCardAction } from './anki/card-actions.js';
 import { sendMessage } from './tabs.js';
@@ -92,6 +92,11 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
             // Starting fresh clears any stale in-session flags (this reset used
             // to live in popup.js as a direct storage write — session state is
             // background-owned now).
+            // A site gate is on screen: Start must not clear it. (It used to
+            // drop the lock while leaving the gate's session record behind,
+            // which then switched the blacklist off until the next Stop.)
+            if ((await getSession()).blacklistActiveSession) return;
+            await enforceBlockSettings();
             await updateSession({ lockdownActive: false, lockdownCardsCompleted: 0 });
             await clearNoCardsMemory();
             await startReviewTimer();
@@ -401,5 +406,6 @@ chrome.storage.onChanged.addListener((changes, area) => {
         pushShellState();
     }
     if (area === 'local' && changes.blacklistUnlocks) armBlacklistExpiryAlarm();
+    if (area === 'local' && (changes.selectedDeck || changes.lockdownWhitelist)) enforceBlockSettings();
 });
 refreshBadge();

@@ -21,6 +21,12 @@
         PROFILE_NOT_OPEN: 'profile',
         CONNECTED: 'done',
     };
+    // macOS-only troubleshooting line on the "isn't answering" screen.
+    if (/Mac/i.test(navigator.platform || navigator.userAgent || '')) {
+        const nap = document.getElementById('mac-app-nap');
+        if (nap) nap.hidden = false;
+    }
+
     // Screens that keep the 2 s auto-advance loop running. The click-driven
     // screens (origin-blocked / apikey / permission-denied) do NOT poll: a
     // probe storm behind Anki's modal permission dialog would queue up on the

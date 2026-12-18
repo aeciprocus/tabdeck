@@ -15,7 +15,18 @@ function cachePut(name, dataUrl) {
     mediaCache.set(name, dataUrl);
 }
 
-// --- Media Processor (Crucial Fix for Images) ---
+// An <img src> is a URL, so "my%20pic.png" means the file "my pic.png" — but a
+// file can also be literally named "50%.png", and decodeURIComponent throws on
+// that. Never let a filename take the whole card down.
+function safeDecode(name) {
+    try { return decodeURIComponent(name); } catch (_) { return name; }
+}
+
+async function retrieve(name) {
+    return (await invokeAnkiConnect('retrieveMediaFile', { filename: name })) || null;
+}
+
+// --- Media processor ---
 export async function processCardMedia(card) {
     // 1. Extract Filenames using Regex
     const imgRegex = /<img[^>]+src=(["'])([^"']+)\1[^>]*>/gi;
@@ -60,11 +71,11 @@ export async function processCardMedia(card) {
     // Occlusion card carrying several of them paid the full latency of each in
     // series before the card could render.
     await Promise.all([...pictureFiles].map(async (filename) => {
-        const cleanName = decodeURIComponent(filename).split('/').pop();
+        const cleanName = safeDecode(filename).split('/').pop();
 
         let dataUrl = mediaCache.get(cleanName);
         if (!dataUrl) {
-            const base64 = await invokeAnkiConnect('retrieveMediaFile', { filename: cleanName });
+            const base64 = await retrieve(cleanName);
             if (base64) {
                 const ext = cleanName.split('.').pop().toLowerCase();
                 const mime = ext === 'svg' ? 'image/svg+xml' : `image/${ext}`;
@@ -94,12 +105,26 @@ function audioMimeFor(filename) {
 
 // Resolve an Anki media filename to a playable data: URL via AnkiConnect's
 // retrieveMediaFile, going through the shared in-memory cache.
+//
+// A [sound:...] name is the file's literal name, not a URL: "100% sure.mp3"
+// and "track%2001.mp3" are asked for exactly as written. Only if Anki has no
+// such file is the URL-decoded form tried (names that reached us through an
+// encoded attribute).
 export async function getAudioDataUrl(filename) {
-    const cleanName = decodeURIComponent(filename).split('/').pop();
+    let cleanName = String(filename).split('/').pop();
     let dataUrl = mediaCache.get(cleanName);
     if (dataUrl) return dataUrl;
 
-    const base64 = await invokeAnkiConnect('retrieveMediaFile', { filename: cleanName });
+    let base64 = await retrieve(cleanName);
+    if (!base64) {
+        const decoded = safeDecode(cleanName);
+        if (decoded !== cleanName) {
+            dataUrl = mediaCache.get(decoded);
+            if (dataUrl) return dataUrl;
+            base64 = await retrieve(decoded);
+            if (base64) cleanName = decoded;
+        }
+    }
     if (!base64) {
         console.warn('MEDIA: AnkiConnect could not retrieve audio file:', cleanName);
         return null;

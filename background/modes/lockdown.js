@@ -110,5 +110,8 @@ export async function injectLockdownOverlay() {
 export async function removeLockdownOverlay() {
     await broadcastMessageToAllTabs({ type: MSG.DISABLE_LOCKDOWN });
     await updateSession({ lockdownActive: false });
-    await playChime();
+    // Not awaited: the chime needs an offscreen document, and callers arm the
+    // break alarm right after this returns. A schedule heartbeat landing in
+    // that gap saw "in a block, no session, no alarm" and locked again.
+    playChime().catch(() => {});
 }

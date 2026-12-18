@@ -28,18 +28,28 @@
     // filesystem paths (which carry the OS account name), and e-mail addresses.
     // Loopback URLs survive on purpose — "which port did it try" is the single
     // most useful fact in a connection report, and it is not identifying.
+    // Scrubbing is capped: callers keep at most a few hundred characters, and
+    // these patterns should never be handed an unbounded string in the
+    // service worker.
+    const MAX_SCRUB_CHARS = 4000;
+
     function scrub(input) {
         if (input == null) return '';
-        return String(input)
+        return String(input).slice(0, MAX_SCRUB_CHARS)
             // chrome-extension://<id>/background/x.js → background/x.js. The id is
             // sha256(install path) for unpacked loads, and the noise buries the
             // part that matters.
             .replace(/chrome-extension:\/\/[a-p]{32}\//gi, '')
-            .replace(/\b[\w.+-]+@[\w-]+\.[\w.-]+\b/g, '<email>')
+            .replace(/\b[\w.+-]{1,64}@[\w-]{1,63}\.[\w.-]{1,63}\b/g, '<email>')
             .replace(/\bfile:\/\/\S*/gi, '<path>')
-            .replace(/\b[A-Za-z]:\\Users\\[^\s\\]+/g, '<path>')
-            .replace(/\/(?:Users|home)\/[^\s/]+/g, '<path>')
-            .replace(/\bhttps?:\/\/(?!(?:127\.0\.0\.1|localhost)\b)\S*/gi, '<url>');
+            // The account folder goes, up to the next separator — it can
+            // contain a space ("John Smith"). The rest of the path stays: it
+            // names the file that threw.
+            .replace(/\b[A-Za-z]:\\Users\\[^\\\n]+/g, '<path>')
+            .replace(/\/(?:Users|home)\/[^\/\n]+/g, '<path>')
+            // Any scheme, not only http(s). Loopback survives only when the
+            // host IS loopback — "localhost.example.com" is somebody's site.
+            .replace(/\b[a-z][a-z0-9+.-]*:\/\/(?!(?:127\.0\.0\.1|localhost)(?=[:\/?#\s]|$))\S*/gi, '<url>');
     }
 
     // AnkiConnect's own error strings embed collection objects — "deck was not
@@ -50,7 +60,15 @@
         return scrub(message)
             .replace(/"[^"]*"/g, '"<name>"')
             .replace(/'[^']*'/g, "'<name>'")
-            .replace(/:\s*\S.*$/, ': <name>');
+            .replace(/:\s*\S[\s\S]*$/, ': <name>');
+    }
+
+    // Settings that should be numbers are stored as whatever the input (or an
+    // imported file) held. Only a number may reach the report — never the text.
+    function num(v) {
+        if (v === null || v === undefined || v === '') return null;
+        const n = Number(v);
+        return Number.isFinite(n) ? n : null;
     }
 
     // Appends are serialized: two async failures landing together must not
@@ -199,16 +217,16 @@
                 state: anki.state || 'never-checked',
                 ankiConnectVersion: anki.ankiConnectVersion ?? null,
                 checkedSecondsAgo: ageSeconds(anki.checkedAt),
-                port: local.ankiConnectPort || 8765,
+                port: num(local.ankiConnectPort) ?? 8765,
                 apiKeySet: !!local.ankiApiKey,
             },
             session,
             config: {
                 deckSelected: !!local.selectedDeck,
-                passiveInterval: `${local.timerMinutes ?? '?'}m${local.timerSeconds ?? '?'}s`,
-                focusQuota: local.cardsPerLockdown ?? null,
+                passiveInterval: `${num(local.timerMinutes) ?? '?'}m${num(local.timerSeconds) ?? '?'}s`,
+                focusQuota: num(local.cardsPerLockdown),
                 autoResume: !!local.autoResumeLockdown,
-                autoResumeDelay: local.autoResumeDelay ?? null,
+                autoResumeDelay: num(local.autoResumeDelay),
                 alwaysOnLockdown: !!local.alwaysOnLockdown,
                 chime: local.completionChime !== false,
                 autoPlayAudio: local.autoPlayAudio !== false,

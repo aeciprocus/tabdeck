@@ -51,17 +51,23 @@ function setup({ queueCard = 1, reviewer = [CARD(2)] } = {}) {
 
     const invoked = [];             // [action, snapshot-of-queue-length]
     const responses = [...reviewer];
+    // Until a rating lands, Anki's reviewer holds the card that is on screen
+    // here: the answer path asks for it first and refuses to rate anything else.
+    let rated = queueCard == null;
     const handlers = {
         guiAnswerCard: async () => true,
         guiUndo: async () => true,
-        guiCurrentCard: async () =>
-            responses.length > 1 ? responses.shift() : responses[0] ?? null,
+        guiCurrentCard: async () => {
+            if (!rated) return CARD(queueCard);
+            return responses.length > 1 ? responses.shift() : responses[0] ?? null;
+        },
         cardsToNotes: async () => [70],
         notesInfo: async () => [{ noteId: 70, tags: [] }],
     };
     globalThis.AnkiClient = {
         invoke: async (action, params) => {
-            invoked.push({ action, queueLen: (boot.store.cardQueue || []).length });
+            invoked.push({ action, rated, queueLen: (boot.store.cardQueue || []).length });
+            if (action === 'guiAnswerCard') rated = true;
             return handlers[action] ? handlers[action](params) : null;
         },
         noteResult: () => {},
@@ -77,7 +83,8 @@ test('rating empties the queue before anything can re-pull it', async () => {
 
     // Every guiCurrentCard poll (the next-card fetch) must have seen an EMPTY
     // queue — the just-rated card was unservable from the moment it was rated.
-    const polls = w.invoked.filter(i => i.action === 'guiCurrentCard');
+    // (The one poll BEFORE the rating is the identity check, not a fetch.)
+    const polls = w.invoked.filter(i => i.action === 'guiCurrentCard' && i.rated);
     assert.ok(polls.length >= 1, 'fetched the next card');
     for (const p of polls) assert.equal(p.queueLen, 0, 'rated card still in the queue during fetch');
 
