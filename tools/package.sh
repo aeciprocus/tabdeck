@@ -21,6 +21,7 @@ INCLUDE=(
   popup.html
   popup.js
   create.js
+  settings-io.js
   setup.html
   setup.js
   disclosure.html

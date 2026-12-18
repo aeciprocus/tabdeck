@@ -175,6 +175,7 @@
         if (!shellKey || poke.key !== shellKey) return;
         if (poke.event === 'refresh') refresh();
         else if (poke.event === 'no-cards') showDone(poke.deck, poke.disconnected === true);
+        else if (poke.event === 'anki-waiting') showAnkiWaiting();
         else if (poke.event === 'key') handleKey(poke);
     });
 
@@ -241,7 +242,23 @@
         setTimeout(refresh, 2500);
     }
 
+    // Focus stays locked while Anki is unreachable; ask again until it's back.
+    let ankiWaitTimer = null;
+    function showAnkiWaiting() {
+        currentCard = null;
+        awaitingNext = false;
+        destroySandbox();
+        controls.hidden = true;
+        setStatus('Open Anki to continue. Focus is still on.');
+        clearInterval(ankiWaitTimer);
+        ankiWaitTimer = setInterval(() => {
+            if (currentCard) { clearInterval(ankiWaitTimer); return; }
+            try { bg({ type: 'RETRY_CARD' }).catch(() => {}); } catch (_) {}
+        }, 5000);
+    }
+
     function showDone(deck, disconnected = false) {
+        clearInterval(ankiWaitTimer);
         currentCard = null;
         awaitingNext = false;
         destroySandbox();

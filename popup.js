@@ -327,7 +327,23 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         // Counts are decoration — don't hold the rest of the popup up for them.
-        fetchDeckStats(deckNames).then(stats => applyDeckStats(stats, deckNames));
+        // They are also the popup's heaviest Anki call (every deck at once), so
+        // a copy under a minute old is shown as is instead of asking again:
+        // reopening the popup mid-session must not queue card fetches behind it.
+        const { deckStatsCache: cache } = await chrome.storage.session.get('deckStatsCache');
+        const fresh = cache && Date.now() - cache.at < STATS_CACHE_MS
+            && cache.names.join('\n') === deckNames.join('\n');
+        if (cache && cache.stats) applyDeckStats(cache.stats, deckNames);
+        if (!fresh) refreshDeckStats(deckNames);
+    }
+
+    const STATS_CACHE_MS = 60 * 1000;
+    async function refreshDeckStats(deckNames) {
+        const stats = await fetchDeckStats(deckNames);
+        applyDeckStats(stats, deckNames);
+        if (stats && Object.keys(stats).length) {
+            chrome.storage.session.set({ deckStatsCache: { at: Date.now(), names: deckNames, stats } });
+        }
     }
 
     // --- Initialization ---

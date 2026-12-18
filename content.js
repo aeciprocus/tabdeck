@@ -838,6 +838,7 @@
                 display: flex; justify-content: space-between; align-items: center;
                 padding: 18px 20px 0 20px; margin-bottom: 5px;
             }
+            .lockdown-after { margin-left: 8px; font-weight: 400; opacity: 0.6; text-transform: none; letter-spacing: 0; }
             .lockdown-label {
                 font-size: 10px; font-weight: 700; letter-spacing: 1.2px;
                 text-transform: uppercase; color: #9b9a97;
@@ -934,6 +935,28 @@
                 display: flex; flex-direction: column; align-items: center; gap: 8px;
             }
             #anki-show-answer-btn { padding: 8px 18px; }
+            /* Narrow card: ratings get their own full-width row, four across,
+               instead of stacking in the gap between Edit and More. */
+            #anki-review-container { container-type: inline-size; }
+            @container (max-width: 460px) {
+                .anki-card-controls { flex-wrap: wrap; padding: 8px 10px; gap: 6px; }
+                .anki-controls-center { order: -1; flex: 1 1 100%; }
+                #anki-answer-buttons { flex-wrap: nowrap; gap: 4px; width: 100%; }
+                #anki-answer-buttons button { flex: 1 1 0; min-width: 0; padding: 6px 2px; font-size: 12px; }
+            }
+            /* Feedback: press, chosen rating, keyboard focus, answer reveal. */
+            #anki-review-container button { transition: transform 0.08s ease, opacity 0.15s ease, background-color 0.15s ease; }
+            #anki-review-container button:active:not(:disabled) { transform: scale(0.97); }
+            #anki-review-container button:focus-visible { outline: 2px solid #2383e2; outline-offset: 2px; }
+            #anki-answer-buttons button:disabled { opacity: 0.35; cursor: default; }
+            #anki-answer-buttons button.is-chosen { opacity: 1; background: ${darkMode ? '#3a3a3a' : '#ebebea'}; }
+            @keyframes anki-reveal { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+            #anki-answer.is-revealed { animation: anki-reveal 0.16s ease-out; }
+            @keyframes anki-count { 50% { transform: scale(1.12); } }
+            .lockdown-counter.is-bumped { animation: anki-count 0.25s ease-out; }
+            @media (prefers-reduced-motion: reduce) {
+                #anki-review-container *, #anki-review-container { animation: none !important; transition: none !important; }
+            }
             /* Four ease buttons exceed the 300px min card width — wrap rather
                than overflow, staying centered on each line. */
             #anki-answer-buttons {
@@ -1300,7 +1323,7 @@
                         <div id="lockdown-progress-fill" class="lockdown-progress-fill"></div>
                     </div>
                     <div class="lockdown-header">
-                        <div class="lockdown-label">Focus Mode</div>
+                        <div class="lockdown-label">Focus<span class="lockdown-after">${escapeHTML(lockdownAfterText)}</span></div>
                         <div style="display:flex; gap:8px; align-items:center;">
                             <button id="anki-lockdown-pause-btn" class="lockdown-pause-btn" title="Give yourself a 15-second break (one-time use)">Pause 15s</button>
                             <button id="anki-lockdown-unlock-btn" class="lockdown-unlock-btn" title="Skip this session, the next one costs 2× cards">Emergency Unlock</button>
@@ -1316,9 +1339,9 @@
                     <div id="anki-answer" style="display: none;">${processedAnswer}</div>
                 </div>
 
-                <button id="anki-hide-all-btn" class="hide-all-btn" style="display: none;" title="Re-hide all revealed clozes">↺ Hide All</button>
-                <button id="anki-io-reveal-answer" class="io-control-btn io-reveal-answer" style="display: none;" title="Reveal only the mask this card is testing">👁 Reveal Answer</button>
-                <button id="anki-io-reveal-all" class="io-control-btn io-reveal-all" style="display: none;" title="Reveal every mask on the image">👁 Reveal All</button>
+                <button id="anki-hide-all-btn" class="hide-all-btn" style="display: none;" title="Re-hide all revealed clozes">Hide all</button>
+                <button id="anki-io-reveal-answer" class="io-control-btn io-reveal-answer" style="display: none;" title="Reveal only the mask this card is testing">Reveal answer</button>
+                <button id="anki-io-reveal-all" class="io-control-btn io-reveal-all" style="display: none;" title="Reveal every mask on the image">Reveal all</button>
 
                 ${showTags ? buildTagStripHTML(tags) : ''}
 
@@ -1549,7 +1572,7 @@
         const activeShapes = findActiveShapes();
         if (activeShapes.length > 0) {
             revealAnswerBtn.style.display = 'inline-block';
-            revealAnswerBtn.textContent = '👁 Reveal Answer';
+            revealAnswerBtn.textContent = 'Reveal answer';
         } else {
             // Explicit hide: this re-runs after Show Answer, where the answer
             // side usually has no .qshape; leaving the previous state would
@@ -1560,7 +1583,7 @@
                         overlay.innerHTML.slice(0, 250));
         }
         // Reset Reveal All label too, since we re-wire across sides.
-        revealAllBtn.textContent = '👁 Reveal All';
+        revealAllBtn.textContent = 'Reveal all';
 
         let answerToggled = false;
         let allToggled = false;
@@ -1575,7 +1598,7 @@
                 s.style.opacity = answerToggled ? '0' : '';
                 s.style.visibility = answerToggled ? 'hidden' : '';
             });
-            revealAnswerBtn.textContent = answerToggled ? '🙈 Hide Answer' : '👁 Reveal Answer';
+            revealAnswerBtn.textContent = answerToggled ? 'Hide answer' : 'Reveal answer';
         };
 
         revealAllBtn.onclick = (e) => {
@@ -1583,7 +1606,7 @@
             e.stopPropagation();
             allToggled = !allToggled;
             setOverlayHidden(allToggled);
-            revealAllBtn.textContent = allToggled ? '🙈 Hide All' : '👁 Reveal All';
+            revealAllBtn.textContent = allToggled ? 'Hide all' : 'Reveal all';
         };
 
         // Repoint Anki's own Toggle Mask button (if the template includes one)
@@ -1736,6 +1759,7 @@
 
             questionEl.style.display = 'none';
             answerEl.style.display = 'block';
+            answerEl.classList.add('is-revealed');
             showAnswerBtn.style.display = 'none';
 
             answerButtonsContainer.style.display = 'flex';
@@ -1772,6 +1796,7 @@
                 // cardId lets the background drop this if it arrives stale
                 // (double-click racing the advance) instead of rating the
                 // next card blind.
+                markAnswered(ease);
                 chrome.runtime.sendMessage({ type: 'ANSWER_CARD', ease: ease, cardId: card.cardId });
             });
         });
@@ -2247,6 +2272,55 @@
         }
     }
 
+    // Focus is active but Anki stopped answering. The page stays covered and
+    // this asks for the card again every few seconds until Anki is back (the
+    // SHOW_CARD re-render replaces this panel) or the session ends.
+    // The rating shows as taken the instant it is pressed; Anki's round trip
+    // can take a second or more, and an unchanged card reads as a missed key.
+    // Re-enabled after a while in case the answer never lands.
+    function markAnswered(ease) {
+        if (!shadowRoot) return;
+        const buttons = [...shadowRoot.querySelectorAll('#anki-answer-buttons button')];
+        if (!buttons.length) return;
+        for (const b of buttons) {
+            b.disabled = true;
+            b.classList.toggle('is-chosen', parseInt(b.dataset.ease, 10) === ease);
+        }
+        setTimeout(() => {
+            for (const b of buttons) {
+                if (!b.isConnected) return;
+                b.disabled = false;
+                b.classList.remove('is-chosen');
+            }
+        }, 8000);
+    }
+
+    let ankiWaitTimer = null;
+    let lockdownAfterText = ''; // "then a 5 min break", from the background
+    function showAnkiWaiting() {
+        if (!isLockdownActive) return;
+        if (oneByOneInstance) { oneByOneInstance.dispose(); oneByOneInstance = null; }
+        if (!shadowHost) createShadowDOM();
+        removeCardKeyListeners();
+        shadowRoot.innerHTML = `
+            <style>
+                .wait { font: 15px/1.5 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+                        color: #fff; text-align: center; max-width: 320px; }
+                .wait h2 { margin: 0 0 6px; font-size: 18px; font-weight: 600; }
+                .wait p { margin: 0; color: rgba(255,255,255,.7); }
+            </style>
+            <div class="wait" id="anki-waiting" role="status">
+                <h2>Open Anki to continue</h2>
+                <p>Focus is still on. Your cards come back when Anki does.</p>
+            </div>`;
+        clearInterval(ankiWaitTimer);
+        ankiWaitTimer = setInterval(() => {
+            const waiting = isLockdownActive && shadowRoot && shadowRoot.getElementById('anki-waiting');
+            if (!waiting) { clearInterval(ankiWaitTimer); return; }
+            try { chrome.runtime.sendMessage({ type: 'RETRY_CARD' }).catch(() => {}); } catch (_) {}
+        }, 5000);
+    }
+
     function showNoCardsMessage(deck, disconnected = false) {
         console.log(`CONTENT: showNoCardsMessage called for deck: ${deck}.`);
         if (oneByOneInstance) {
@@ -2538,6 +2612,7 @@
             // Clean up listeners before answering
             removeCardKeyListeners();
 
+            markAnswered(ease);
             chrome.runtime.sendMessage({ type: 'ANSWER_CARD', ease: ease, cardId: currentCard?.cardId });
         }
     }
@@ -2578,6 +2653,7 @@ function handleSpacebarShortcut(e) {
         e.stopImmediatePropagation();
         console.log('CONTENT: Space/Enter pressed on answer side, rating Good (3)');
         removeCardKeyListeners();
+        markAnswered(3);
         chrome.runtime.sendMessage({ type: 'ANSWER_CARD', ease: 3, cardId: currentCard?.cardId });
     }
 }
@@ -2809,7 +2885,13 @@ function handleSpacebarShortcut(e) {
         // Update Text (Minimalist style)
         const text = shadowRoot.getElementById('lockdown-status-text');
         if (text) {
-            text.textContent = `${completed} / ${total}`;
+            const next = `${completed} / ${total}`;
+            if (text.textContent !== next && text.textContent !== '-- / --') {
+                text.classList.remove('is-bumped');
+                void text.offsetWidth; // restart the animation
+                text.classList.add('is-bumped');
+            }
+            text.textContent = next;
         }
     }
     // ===================== RENDERER V2 (user setting) =====================
@@ -3011,6 +3093,9 @@ function handleSpacebarShortcut(e) {
                     releaseBackgroundMedia();
                 }
                 break;
+            case 'ANKI_WAITING':
+                if (v2Frame) v2Poke({ event: 'anki-waiting' });
+                break;
             case 'NO_CARDS_FOUND':
                 if (v2Frame) {
                     v2Poke({ event: 'no-cards', deck: request.deck, disconnected: request.disconnected === true });
@@ -3067,6 +3152,7 @@ function handleSpacebarShortcut(e) {
         }
 
         if (request.type === 'SHOW_CARD') {
+            lockdownAfterText = typeof request.after === 'string' ? request.after : '';
             // Pass both card and queueSize
             showCard(request.card, request.queueSize);
         } else if (request.type === 'HIDE_CARD') {
@@ -3075,6 +3161,8 @@ function handleSpacebarShortcut(e) {
             updateQueueStatus(request.queueSize);
         } else if (request.type === 'NO_CARDS_FOUND') {
             showNoCardsMessage(request.deck, request.disconnected === true);
+        } else if (request.type === 'ANKI_WAITING') {
+            showAnkiWaiting();
         } 
         // NEW LOCKDOWN HANDLERS
         else if (request.type === 'ENABLE_LOCKDOWN') {

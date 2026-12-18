@@ -97,7 +97,26 @@
 
         /* --- Layout --- */
         .tab-content { display: none; padding: 0 16px; }
-        .tab-content.active { display: block; }
+        .tab-content.active { display: block; animation: tab-in 0.12s ease-out; }
+        @keyframes tab-in { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
+
+        /* --- Feedback: press, keyboard focus, disabled, confirm --- */
+        .btn, .tool-btn, .nav-tab, #sync-btn, #theme-toggle { transition: transform 0.08s ease, background-color 0.12s ease, opacity 0.12s ease; }
+        .btn:active:not(:disabled), .tool-btn:active { transform: scale(0.98); }
+        .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+        .btn:focus-visible, .tool-btn:focus-visible, .nav-tab:focus-visible, .link-btn:focus-visible,
+        #sync-btn:focus-visible, #theme-toggle:focus-visible, #footer-version:focus-visible {
+            outline: 2px solid var(--black); outline-offset: 2px;
+        }
+        textarea::placeholder, input::placeholder { color: var(--text-secondary); opacity: 0.55; }
+        @keyframes confirm-pulse { 40% { transform: scale(1.03); } }
+        .is-confirmed { animation: confirm-pulse 0.28s ease-out; }
+        #theme-toggle.is-swapping { opacity: 0; transform: rotate(-30deg) scale(0.8); }
+        /* Small footer controls get a full-size hit area. */
+        #sync-btn, #footer-version { min-width: 24px; min-height: 24px; }
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after { animation: none !important; transition: none !important; }
+        }
 
         /* --- Focus Schedule grid (When2Meet-style) --- */
         .sched-toolbar { display:flex; align-items:center; gap:8px; margin-bottom:8px; flex-wrap:wrap; }
@@ -640,6 +659,15 @@
         <textarea id="blacklist-input" rows="3"
             style="width:100%; box-sizing:border-box; padding:6px 8px; border:1px solid var(--border); border-radius:var(--radius); font:13px ui-monospace,Menlo,monospace; background:transparent; color:var(--text); resize:vertical;"
             placeholder="youtube.com 5 30&#10;twitter.com 3 15"></textarea>
+        <div id="bl-presets" style="display:flex; gap:4px; margin-top:6px;"></div>
+
+        <h2>Backup</h2>
+        <div style="display:flex; gap:8px;">
+            <button id="export-settings-btn" class="btn" style="margin:0;">Export settings</button>
+            <button id="import-settings-btn" class="btn" style="margin:0;">Import settings…</button>
+        </div>
+        <input type="file" id="import-settings-file" accept="application/json,.json" hidden>
+        <div id="settings-io-status" role="status" style="font-size:11px; color:var(--text-secondary); margin-top:4px; min-height:14px;"></div>
 
         <h2>Maintenance</h2>
         <button id="reset-state-btn" class="btn btn-danger">Reset session…</button>
@@ -779,5 +807,6 @@
     <script src="shared/diagnostics.js"></script>
     <script src="popup.js"></script>
     <script src="create.js"></script>
+    <script src="settings-io.js"></script>
 </body>
 </html>

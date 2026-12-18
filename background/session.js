@@ -140,7 +140,11 @@ async function doFetchAndShowCard(justAnsweredCardId) {
         // Anki refused to start the review (busy with a sync or another
         // collection operation). Wait it out rather than reporting an empty
         // deck, which would end Focus or hand out a blacklist unlock for free.
-        for (let i = 0; !currentCard && reviewStartFailed() && i < 4; i++) {
+        const ankiUp = async () => {
+            const { ankiState } = await chrome.storage.local.get('ankiState');
+            return !ankiState || ankiState.state === 'CONNECTED';
+        };
+        for (let i = 0; !currentCard && reviewStartFailed() && i < 4 && await ankiUp(); i++) {
             console.log('SESSION: Anki is busy; retrying the review start.');
             await new Promise(r => setTimeout(r, 1500));
             currentCard = await getOrStartReview(selectedDeck, justAnsweredCardId);
@@ -152,6 +156,14 @@ async function doFetchAndShowCard(justAnsweredCardId) {
             const { ankiState } = await chrome.storage.local.get('ankiState');
             const disconnected = !!ankiState && ankiState.state !== 'CONNECTED';
             console.log(`SESSION: No card returned (${disconnected ? 'Anki unreachable' : 'deck finished'}).`);
+            // Quitting Anki must not be a way out of Focus: keep the lock and
+            // wait. The overlay asks again every few seconds; Emergency Unlock
+            // still works. (A blacklist gate keeps its grace, see blacklist.js.)
+            if (disconnected && session.lockdownActive && !session.blacklistActiveSession) {
+                await saveQueue([]);
+                await sendMessage(tab.id, { type: MSG.ANKI_WAITING });
+                return;
+            }
             await handleNoCards(tab.id, selectedDeck, { disconnected });
             return;
         }
@@ -408,6 +420,16 @@ export async function handleNoCards(tabId, deck, { disconnected = false } = {}) 
     }
 }
 
+// What finishing the quota earns, shown beside the counter so the lock always
+// states its own end: a break of known length, or the gated site.
+async function whatComesAfter(session) {
+    const gate = session.blacklistActiveSession;
+    if (gate) return `then ${gate.pattern} for ${gate.durationMinutes} min`;
+    const sec = (await activeFocusSettings()).breakSeconds;
+    const min = Math.floor(sec / 60), rest = sec % 60;
+    return `then a ${rest ? `${min}:${String(rest).padStart(2, '0')}` : `${min} min`} break`;
+}
+
 // --- Standard Display & Timer Logic ---
 export async function displayCurrentCard() {
     // Prefer the locked tab — blacklist review and ongoing lockdown both pin
@@ -464,6 +486,7 @@ export async function displayCurrentCard() {
     await sendMessage(tab.id, {
         type: MSG.SHOW_CARD, card: card, queueSize: 1,
         lockdown: session.lockdownActive === true,
+        after: session.lockdownActive ? await whatComesAfter(session) : '',
     });
 }
 

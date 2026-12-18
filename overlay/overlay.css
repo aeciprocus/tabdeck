@@ -387,3 +387,15 @@ body.dark #toast { background: #f0f0f0; color: #1c1c1c; }
   color: var(--danger);
   border-bottom: 1px solid var(--line);
 }
+
+/* Narrow card: ratings get their own full-width row, four across. */
+@media (max-width: 460px) {
+  #controls { flex-wrap: wrap; }
+  #controls-center { order: -1; flex: 1 1 100%; }
+  #ease-row { flex-wrap: nowrap; gap: 4px; width: 100%; }
+  #ease-row .ease { flex: 1 1 0; min-width: 0; padding: 6px 2px; font-size: 12px; }
+}
+button:focus-visible { outline: 2px solid #2383e2; outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}

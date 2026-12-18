@@ -119,6 +119,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
             await fetchAndShowCard();
         }
         else if (request.type === MSG.REQUEST_CARD_HERE) await moveCardToTab(sender.tab?.id);
+        else if (request.type === MSG.RETRY_CARD) await fetchAndShowCard();
         else if (request.type === MSG.PLAY_AUDIO_IN_BACKGROUND) {
             // Single-file playback (audio button click). Replaces the queue.
             const filename = request.filename || request.src;

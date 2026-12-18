@@ -50,6 +50,13 @@
         }
     }
 
+    // Brief scale pulse on the control that just succeeded.
+    function pulse(el) {
+        el.classList.remove('is-confirmed');
+        void el.offsetWidth; // restart the animation
+        el.classList.add('is-confirmed');
+    }
+
     // ---- draft -------------------------------------------------------
     function saveDraftSoon() {
         clearTimeout(draftTimer);
@@ -315,6 +322,7 @@
             setDuplicate(false);
             saveDraft();
             list[0].focus();
+            pulse(addBtn);
             setStatus(`Added to ${deck}.`, 'ok', noteId ? { label: 'Undo', run: () => undoAdd(noteId, fields) } : null);
         } catch (error) {
             if (error.kind === 'api-error') {

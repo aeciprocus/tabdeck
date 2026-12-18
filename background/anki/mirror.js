@@ -71,6 +71,9 @@ export async function forceDeckReview(deckName, tries = 3, intervalMs = 500) {
         if (i > 0) await new Promise(r => setTimeout(r, intervalMs));
         const ok = await invokeAnkiConnect('guiDeckReview', { name: deckName });
         if (ok) { lastReviewStartFailed = false; return ok; }
+        // Unreachable is not "busy": retrying a dead port only adds delay.
+        const { ankiState } = await chrome.storage.local.get('ankiState');
+        if (ankiState && ankiState.state !== 'CONNECTED') break;
     }
     lastReviewStartFailed = true;
     return null;
@@ -158,10 +161,10 @@ export async function deckHasCardReady(deckName) {
     const anythingDue = await deckHasAnythingDue(deckName);
     if (anythingDue !== true) return false; // false = deck done, null = Anki unreachable
 
-    const reviewStarted = await forceDeckReview(deckName);
-    if (!reviewStarted) return false;
-    const card = await getCurrentCardAfterReview();
-    return !!card;
+    // Ask what the reviewer is showing before forcing it: an unconditional
+    // guiDeckReview tears the reviewer down, which crashes Anki if an answer
+    // is still settling (see getOrStartReview).
+    return !!(await getOrStartReview(deckName));
 }
 
 // Fetch the note's tags + id for a card. guiCurrentCard doesn't include them,
