@@ -191,8 +191,10 @@
                 const isBlock = /\bblock\s*=\s*["']?\s*true\s*["']?/i.test(attrs);
                 // Strip any inline HTML Anki may have nested inside; the
                 // renderer wants raw TeX between the delimiters.
-                const tex = inner.replace(/<[^>]+>/g, '').replace(/&amp;/g, '&')
-                                 .replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+                // Entities stay encoded: the HTML parser turns them back into
+                // plain characters inside the text node, whereas decoding them
+                // here would let "&lt;img ...&gt;" become real markup.
+                const tex = inner.replace(/<[^>]+>/g, '');
                 return isBlock ? `\\[${tex}\\]` : `\\(${tex}\\)`;
             }
         );
@@ -205,7 +207,9 @@
             const index = parseInt(indexStr, 10);
             const filename = card.audio?.[index]?.filename;
             if (filename) return `<button class="anki-audio-button" data-audio-src="${filename}">&#9654; Play Audio</button>`;
-            console.warn(`CONTENT: audio placeholder '${match}' has no matching file in card.audio`);
+            // No file is the normal case for {{tts ...}} templates: Anki leaves
+            // the same marker for text-to-speech, which has no media file to
+            // fetch. Not an error, so it stays out of the Errors panel.
             return '';
         });
 
@@ -216,16 +220,25 @@
         });
 
         // 3. Replace image src attrs with the data URLs the background fetched.
-        const tempDiv = document.createElement('div');
+        // An inert <template>, not a <div>: markup parsed into a live element
+        // starts loading its images from the page being visited (leaking media
+        // filenames to that site) and can fire inline handlers.
+        const tempDiv = document.createElement('template');
         tempDiv.innerHTML = processedHtml;
 
-        tempDiv.querySelectorAll('img').forEach(img => {
+        tempDiv.content.querySelectorAll('img').forEach(img => {
             const encodedSrc = img.getAttribute('src');
-            if (!encodedSrc || !card.imageDataUrls) return;
-            const decodedSrc = decodeURIComponent(encodedSrc);
-            const dataUrl = card.imageDataUrls[encodedSrc] || card.imageDataUrls[decodedSrc];
-            if (dataUrl) img.setAttribute('src', dataUrl);
-            else console.warn(`CONTENT: no data URL for image src="${encodedSrc}"`);
+            if (!encodedSrc || /^(data|blob|https?):/i.test(encodedSrc)) return;
+            let decodedSrc = encodedSrc;
+            try { decodedSrc = decodeURIComponent(encodedSrc); } catch (_) {}
+            const dataUrl = card.imageDataUrls?.[encodedSrc] || card.imageDataUrls?.[decodedSrc];
+            if (dataUrl) { img.setAttribute('src', dataUrl); return; }
+            // Not in Anki's media folder. Left as is, the bare filename would
+            // be requested from the site being visited: a 404 in its console
+            // and the filename sent to that site.
+            img.removeAttribute('src');
+            img.removeAttribute('srcset');
+            if (!img.getAttribute('alt')) img.setAttribute('alt', decodedSrc);
         });
 
         // --- END OF THE FIX ---
@@ -328,9 +341,11 @@
     // (media stripped, whitespace collapsed) — mirroring Anki.
     function stripFieldToPlainText(html) {
         const s = String(html || '').replace(/\[sound:[^\]]+\]/g, ' ');
-        const div = document.createElement('div');
+        // Raw field HTML: parse it inert (see processCardMedia) so nothing in
+        // it loads or runs on the host page.
+        const div = document.createElement('template');
         div.innerHTML = s;
-        return (div.textContent || '')
+        return (div.content.textContent || '')
             .replace(/ /g, ' ')
             .replace(/\s+/g, ' ')
             .trim();
@@ -1680,8 +1695,10 @@
         const forceTextColor = darkMode && !nightCapable;
         const internalCSS = buildInternalCSS(theme, isLockdownActive, cardState, darkMode, card.css, forceTextColor);
 
-        let processedQuestion = processCardMedia(sanitizeCardHtml(card.question), card);
-        let processedAnswer = processCardMedia(sanitizeCardHtml(card.answer), card);
+        // Sanitized again after media processing: the MathJax step decodes
+        // entities, which could otherwise turn escaped text back into markup.
+        let processedQuestion = sanitizeCardHtml(processCardMedia(sanitizeCardHtml(card.question), card));
+        let processedAnswer = sanitizeCardHtml(processCardMedia(sanitizeCardHtml(card.answer), card));
 
         // {{type:...}} support: swap the [[type:Field]] marker for a real
         // input (question) and a diff placeholder (answer).
