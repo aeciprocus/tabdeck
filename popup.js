@@ -224,40 +224,27 @@ document.addEventListener('DOMContentLoaded', () => {
         setFooterCounts(deckStatsByName[name]);
     }
 
-    // Takes the raw getDeckStats response and the list of deck names, rolls
-    // sub-deck counts up into parents (Anki's getDeckStats returns *direct*
-    // counts, so a parent like "Studies" whose cards live under
-    // "Studies::Physics" would otherwise show 0/0/0), caches the result,
-    // updates the dropdown text, and repaints the footer.
-    function applyDeckStats(rawStats, deckNames) {
-        const directByName = {};
-        if (rawStats) {
-            Object.values(rawStats).forEach(s => {
-                if (s?.name) directByName[s.name] = s;
-            });
-        }
-
+    // Takes the raw getDeckStats response and the list of deck names, caches
+    // the counts, updates the dropdown text, and repaints the footer.
+    // Counts come from Anki's due tree, so a parent deck's numbers already
+    // include its sub-decks (and respect its daily limits), the same figures
+    // Anki's deck list shows. Adding the children on top double-counted them.
+    // Entries are matched by deck id when the id map is available, because
+    // some AnkiConnect builds report only the last part of a sub-deck's name.
+    function applyDeckStats(rawStats, deckNames, idToName) {
         deckStatsByName = {};
-        for (const name of deckNames) {
-            let n = 0, l = 0, r = 0;
-            const direct = directByName[name];
-            if (direct) {
-                n += direct.new_count ?? 0;
-                l += direct.learn_count ?? 0;
-                r += direct.review_count ?? 0;
-            }
-            const prefix = name + '::';
-            for (const other of deckNames) {
-                if (other === name) continue;
-                if (!other.startsWith(prefix)) continue;
-                const sub = directByName[other];
-                if (!sub) continue;
-                n += sub.new_count ?? 0;
-                l += sub.learn_count ?? 0;
-                r += sub.review_count ?? 0;
-            }
-            deckStatsByName[name] = { name, new_count: n, learn_count: l, review_count: r };
-        }
+        const known = new Set(deckNames);
+        Object.values(rawStats || {}).forEach(s => {
+            if (!s) return;
+            const name = (idToName && idToName[s.deck_id]) || s.name;
+            if (!known.has(name)) return;
+            deckStatsByName[name] = {
+                name,
+                new_count: s.new_count ?? 0,
+                learn_count: s.learn_count ?? 0,
+                review_count: s.review_count ?? 0,
+            };
+        });
 
         Array.from(deckSelector.options).forEach(opt => {
             const s = deckStatsByName[opt.dataset.deckName];
@@ -333,17 +320,22 @@ document.addEventListener('DOMContentLoaded', () => {
         const { deckStatsCache: cache } = await chrome.storage.session.get('deckStatsCache');
         const fresh = cache && Date.now() - cache.at < STATS_CACHE_MS
             && cache.names.join('\n') === deckNames.join('\n');
-        if (cache && cache.stats) applyDeckStats(cache.stats, deckNames);
+        if (cache && cache.stats) applyDeckStats(cache.stats, deckNames, cache.ids);
         if (!fresh) refreshDeckStats(deckNames);
     }
 
     const STATS_CACHE_MS = 60 * 1000;
     async function refreshDeckStats(deckNames) {
-        const stats = await fetchDeckStats(deckNames);
-        applyDeckStats(stats, deckNames);
-        if (stats && Object.keys(stats).length) {
-            chrome.storage.session.set({ deckStatsCache: { at: Date.now(), names: deckNames, stats } });
-        }
+        const [stats, byName] = await Promise.all([
+            fetchDeckStats(deckNames),
+            invokeAnkiConnect('deckNamesAndIds'),
+        ]);
+        // A failed fetch must not paint 0·0·0 over every deck: keep what's shown.
+        if (!stats || !Object.keys(stats).length) return;
+        const ids = {};
+        for (const [name, id] of Object.entries(byName || {})) ids[id] = name;
+        applyDeckStats(stats, deckNames, ids);
+        chrome.storage.session.set({ deckStatsCache: { at: Date.now(), names: deckNames, ids, stats } });
     }
 
     // --- Initialization ---
@@ -1186,10 +1178,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         // Refresh deck queue counts post-sync (collection may have changed).
         const decks = Array.from(deckSelector.options).map(o => o.dataset.deckName).filter(Boolean);
-        if (decks.length) {
-            const stats = await invokeAnkiConnect('getDeckStats', { decks });
-            applyDeckStats(stats, decks);
-        }
+        if (decks.length) await refreshDeckStats(decks);
 
         // Wait a moment for visual feedback
         setTimeout(() => {
