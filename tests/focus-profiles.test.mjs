@@ -30,7 +30,9 @@ test('sanitize clamps nonsense input instead of trusting it', () => {
     assert.equal(p.cards, 1, 'cards floor');
     assert.equal(p.minutes, 5, 'unparseable → default');
     assert.equal(p.seconds, 59, 'seconds ceiling');
-    assert.match(p.name, /Profile/, 'blank name gets a fallback');
+    assert.match(p.name, /Mode/, 'blank name gets a fallback');
+    assert.equal(FP.sanitize({ minutes: 0, seconds: 10 }).minutes, 1, 'break under a minute is raised to 1:00');
+    assert.equal(FP.sanitize({ name: 'x'.repeat(80) }).name.length, 24, 'name is capped');
 });
 
 test('breakSeconds floors at one minute (a shorter break would re-lock instantly)', () => {

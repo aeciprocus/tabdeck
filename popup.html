@@ -453,7 +453,7 @@
 
     <div id="tab-passive" class="tab-content active">
         <h2>Deck</h2>
-        <select id="deck-selector"><option>Loading...</option></select>
+        <select id="deck-selector"><option value="">Loading…</option></select>
         <div id="deck-due-count" style="font-size: 11px; color: var(--text-secondary); margin-top: -4px; margin-bottom: 8px; min-height: 14px;"></div>
 
         <h2>Interval</h2>
@@ -480,6 +480,7 @@
         <div class="help-muted" style="font-size:11px; color: var(--text-secondary); margin: -4px 0 6px 0;">
             Covers the page until you answer your cards, then gives you a break.
         </div>
+        <div id="focus-schedule-note" hidden style="font-size:12px; border:1px solid var(--border); border-radius:var(--radius); padding:6px 8px; margin-bottom:8px;"></div>
         <div class="timer-row" style="margin-bottom: 8px;">
             <div class="timer-group">
                 <input type="number" id="cards-per-lockdown" value="10" min="1">
@@ -716,7 +717,7 @@
                 <div class="timer-label">Type</div>
             </div>
             <div class="timer-group">
-                <select id="create-deck-selector" style="margin-bottom: 0;"><option>Loading...</option></select>
+                <select id="create-deck-selector" style="margin-bottom: 0;"><option value="">Loading…</option></select>
                 <div class="timer-label">Deck</div>
             </div>
         </div>

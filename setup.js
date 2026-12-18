@@ -190,6 +190,7 @@
             await chrome.storage.local.set({ ankiConnectPort: v });
         } else {
             $('#advanced-port').value = '';
+            $('#advanced-port').placeholder = 'Enter 1–65535 (default 8765)';
             await chrome.storage.local.remove('ankiConnectPort');
         }
         show('checking');

@@ -30,7 +30,20 @@ export async function grantBlacklistUnlock(session) {
 // flow, same progress UI) but tag the session via `blacklistActiveSession` so
 // answerCard knows to grant a per-pattern unlock token instead of starting the
 // usual inter-lockdown break timer.
+// A page load fires several tab updates; only the first may start a session.
+let starting = false;
+
 export async function startBlacklistReview(tabId, entry) {
+    if (starting) return;
+    starting = true;
+    try {
+        await startBlacklistReviewOnce(tabId, entry);
+    } finally {
+        starting = false;
+    }
+}
+
+async function startBlacklistReviewOnce(tabId, entry) {
     // Consent gate: the blacklist may not lock anything before the Focus
     // disclosure was accepted. No token is granted either — the gate is
     // simply inert until consent exists.

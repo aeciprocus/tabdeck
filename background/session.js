@@ -6,7 +6,7 @@
 import { MSG } from '../shared/messages.js';
 import {
     getOrStartReview, fetchNoteMeta,
-    answerViaGui, undoViaGui, syncCollection, deckHasAnythingDue,
+    answerViaGui, undoViaGui, syncCollection, deckHasAnythingDue, reviewStartFailed
 } from './anki/mirror.js';
 import { processCardMedia } from './anki/media.js';
 import { stopOffscreenAudio } from './audio.js';
@@ -136,7 +136,15 @@ async function doFetchAndShowCard(justAnsweredCardId) {
         // it isn't already showing a card. Never force it unconditionally: the
         // guiDeckReview state change tears the reviewer down and crashes Anki
         // when a just-issued answer op is still in flight (see mirror.js).
-        const currentCard = await getOrStartReview(selectedDeck, justAnsweredCardId);
+        let currentCard = await getOrStartReview(selectedDeck, justAnsweredCardId);
+        // Anki refused to start the review (busy with a sync or another
+        // collection operation). Wait it out rather than reporting an empty
+        // deck, which would end Focus or hand out a blacklist unlock for free.
+        for (let i = 0; !currentCard && reviewStartFailed() && i < 4; i++) {
+            console.log('SESSION: Anki is busy; retrying the review start.');
+            await new Promise(r => setTimeout(r, 1500));
+            currentCard = await getOrStartReview(selectedDeck, justAnsweredCardId);
+        }
 
         if (!currentCard) {
             // null means "deck finished" OR "Anki stopped answering" — the

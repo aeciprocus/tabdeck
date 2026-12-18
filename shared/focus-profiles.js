@@ -27,12 +27,16 @@
     };
 
     function sanitize(p, i = 0) {
+        let minutes = clampInt(p && p.minutes, 5, 0, 600);
+        let seconds = clampInt(p && p.seconds, 0, 0, 59);
+        // Show the one-minute floor breakSeconds() applies, not "0:00".
+        if (minutes === 0) { minutes = 1; seconds = 0; }
         return {
             id: (p && p.id) ? String(p.id) : makeId(),
-            name: (p && String(p.name || '').trim()) || `Profile ${i + 1}`,
+            name: (p && String(p.name || '').trim().slice(0, 24)) || `Mode ${i + 1}`,
             cards: clampInt(p && p.cards, 5, 1, 999),
-            minutes: clampInt(p && p.minutes, 5, 0, 600),
-            seconds: clampInt(p && p.seconds, 0, 0, 59),
+            minutes,
+            seconds,
             color: (p && p.color) || PALETTE[i % PALETTE.length],
         };
     }

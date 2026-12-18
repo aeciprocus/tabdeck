@@ -59,15 +59,20 @@ export async function deckHasAnythingDue(deckName) {
 }
 
 // Flip Anki's GUI into review mode for `deckName`. Result-or-null contract.
-// Retries: Anki rejects GUI calls while a collection operation (a sync, an
-// import, another add-on's write) is running, and that clears within a second
-// or two. Without the retry a busy Anki reads as "deck finished".
-export async function forceDeckReview(deckName, tries = 4, intervalMs = 500) {
+// Anki rejects GUI calls while a collection operation (a sync, an import,
+// another add-on's write) is running, and that usually clears within seconds.
+// A failed start therefore means "busy", not "deck finished": callers check
+// reviewStartFailed() before concluding there is nothing to study.
+let lastReviewStartFailed = false;
+export function reviewStartFailed() { return lastReviewStartFailed; }
+
+export async function forceDeckReview(deckName, tries = 3, intervalMs = 500) {
     for (let i = 0; i < tries; i++) {
         if (i > 0) await new Promise(r => setTimeout(r, intervalMs));
         const ok = await invokeAnkiConnect('guiDeckReview', { name: deckName });
-        if (ok) return ok;
+        if (ok) { lastReviewStartFailed = false; return ok; }
     }
+    lastReviewStartFailed = true;
     return null;
 }
 
@@ -133,7 +138,10 @@ export async function getOrStartReview(deckName, excludeCardId = null) {
     if (card && card.cardId && card.cardId === excludeCardId) {
         card = await getCurrentCardAfterReview(10, 150, excludeCardId);
     }
-    if (card && card.cardId && deckMatches(card.deckName, deckName)) return card;
+    if (card && card.cardId && deckMatches(card.deckName, deckName)) {
+        lastReviewStartFailed = false;
+        return card;
+    }
 
     // No card (or the wrong deck) — safe to move Anki into review mode. A null
     // guiCurrentCard also means any pending answer op has already landed.

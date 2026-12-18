@@ -50,6 +50,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const themeToggle = document.getElementById('theme-toggle');
 
     let statusInterval = null;
+    let flashUntil = 0;
     let isSessionActive = false;
     // Set while we've asked the background to reconcile a stranded Focus state
     // (timer "running" but no session and no pending alarm), so we nudge once per
@@ -288,7 +289,11 @@ document.addEventListener('DOMContentLoaded', () => {
     // AnkiConnect's getDeckStats, with sub-deck counts rolled into parents.
     async function populateDeckPicker() {
         const deckNames = await invokeAnkiConnect('deckNames');
-        if (!deckNames) return;
+        if (!deckNames) {
+            // Don't leave "Loading…" up forever when Anki isn't answering.
+            if (!deckSelector.value) deckSelector.options[0].textContent = 'Anki not connected';
+            return;
+        }
         deckSelector.innerHTML = '';
         deckNames.forEach(name => {
             const opt = document.createElement('option');
@@ -459,6 +464,7 @@ document.addEventListener('DOMContentLoaded', () => {
     async function startTimer(mode) {
         const isLockdown = mode === 'lockdown';
         const selectedDeck = deckSelector.value;
+        if (!selectedDeck) return flashStatus('Open Anki and pick a deck first.');
 
         // Focus needs the one-time disclosure first (opens disclosure.html and
         // bails until it's been accepted). Passive mode is never gated.
@@ -522,7 +528,29 @@ document.addEventListener('DOMContentLoaded', () => {
         statusInterval = setInterval(updateStatusTick, 1000);
     }
 
+    // Focus tab: say which scheduled mode is running and until when, since the
+    // fields below don't apply during a block.
+    async function renderScheduleNote(schedule, reprieved) {
+        const note = document.getElementById('focus-schedule-note');
+        if (!note) return;
+        const FP = self.FocusProfiles;
+        const id = FP && FP.slotProfileId(schedule);
+        if (!id || reprieved) { note.hidden = true; return; }
+        const { focusProfiles } = await chrome.storage.local.get('focusProfiles');
+        const mode = FP.profileById(FP.normalizeProfiles(focusProfiles), id);
+        // Walk forward to the end of this run of filled half-hours (at most a week).
+        const end = new Date();
+        end.setMinutes(end.getMinutes() < 30 ? 0 : 30, 0, 0);
+        for (let i = 0; i < 336 && FP.slotProfileId(schedule, end); i++) end.setMinutes(end.getMinutes() + 30);
+        const until = end.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+        const brk = `${mode.minutes}:${String(mode.seconds).padStart(2, '0')}`;
+        note.textContent = `Scheduled now: ${mode.name}, ${mode.cards} cards then a ${brk} break, until ${until}. `
+            + 'The settings below apply outside the schedule.';
+        note.hidden = false;
+    }
+
     async function updateStatusTick() {
+        if (Date.now() < flashUntil) return; // let a one-off message stay readable
         const { isTimerRunning, lockdownActive, lockdownDebt, focusSchedule, scheduleEmergencyUntil } =
             await chrome.storage.local.get(['isTimerRunning', 'lockdownActive', 'lockdownDebt', 'focusSchedule', 'scheduleEmergencyUntil']);
 
@@ -541,12 +569,13 @@ document.addEventListener('DOMContentLoaded', () => {
         // Passive are disabled — Emergency Unlock is the only way out.
         const schedReprieved = scheduleEmergencyUntil && Date.now() < scheduleEmergencyUntil;
         const stopBlocked = !schedReprieved && isBlackNow(focusSchedule);
+        renderScheduleNote(focusSchedule, schedReprieved);
         [stopLockdownBtn, startPassiveBtn].forEach(btn => {
             if (!btn) return;
             btn.disabled = stopBlocked;
             btn.style.opacity = stopBlocked ? '0.5' : '';
             btn.style.cursor = stopBlocked ? 'not-allowed' : '';
-            btn.title = stopBlocked ? 'Schedule block active. Use Emergency Unlock to bail' : '';
+            btn.title = stopBlocked ? 'A scheduled block is running. Emergency Unlock ends it.' : '';
         });
 
         // Check active mode first
@@ -954,12 +983,17 @@ document.addEventListener('DOMContentLoaded', () => {
     // --- Whitelist / Blacklist storage ---
     // Whitelist: array of normalized hostname substrings.
     // Blacklist: array of { pattern, quota, durationMinutes }.
+    // Accepts a pasted URL or host and keeps the bare domain: no scheme, path,
+    // port, "www." or "*." prefix. Anything that isn't a hostname is dropped.
     function normalizeHost(s) {
-        return String(s || '')
+        const host = String(s || '')
             .trim()
-            .replace(/^https?:\/\//i, '')
-            .replace(/\/.*$/, '')
-            .toLowerCase();
+            .toLowerCase()
+            .replace(/^[a-z]+:\/\//, '')
+            .replace(/[/?#].*$/, '')
+            .replace(/:\d+$/, '')
+            .replace(/^(\*\.|www\.)+/, '');
+        return /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/.test(host) ? host : '';
     }
     function parseWhitelist(text) {
         return String(text || '')
@@ -977,8 +1011,8 @@ document.addEventListener('DOMContentLoaded', () => {
             if (parts.length === 0) continue;
             const pattern = normalizeHost(parts[0]);
             if (!pattern) continue;
-            const quota = Math.max(1, parseInt(parts[1], 10) || 5);
-            const durationMinutes = Math.max(1, parseInt(parts[2], 10) || 30);
+            const quota = Math.min(999, Math.max(1, parseInt(parts[1], 10) || 5));
+            const durationMinutes = Math.min(1440, Math.max(1, parseInt(parts[2], 10) || 30));
             out.push({ pattern, quota, durationMinutes });
         }
         return out;
@@ -1051,7 +1085,18 @@ document.addEventListener('DOMContentLoaded', () => {
     stopTimerBtn.addEventListener('click', stopTimer);
     stopLockdownBtn.addEventListener('click', stopTimer);
     
+    // One-off footer message, held for a few seconds before the status tick resumes.
+    function flashStatus(text) {
+        flashUntil = Date.now() + 3000;
+        statusText.textContent = text;
+        statusText.title = '';
+    }
+
     showCardNowBtn.addEventListener('click', () => {
+        const deck = deckSelector.value;
+        if (!deck) return flashStatus('Open Anki and pick a deck first.');
+        const s = deckStatsByName[deck];
+        if (s && !(s.new_count || s.learn_count || s.review_count)) flashStatus('Nothing due in this deck.');
         chrome.runtime.sendMessage({ type: 'SHOW_CARD_NOW' });
     });
 

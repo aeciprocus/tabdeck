@@ -853,6 +853,11 @@
                 background: #f1f1ef; padding: 4px 8px; border-radius: 4px;
             }
 
+            /* Long unbroken strings wrap; wide tables scroll inside the card. */
+            #anki-question, #anki-answer { overflow-wrap: anywhere; }
+            #anki-question table, #anki-answer table {
+                display: block; max-width: 100%; overflow-x: auto; overflow-wrap: normal;
+            }
             .anki-card-content {
                 background-color: transparent;
                 color: ${theme.text};

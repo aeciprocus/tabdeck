@@ -25,6 +25,8 @@ import { resetExtensionState } from './maintenance.js';
 import { refreshBadge } from './badge.js';
 import { registerShellPorts, pushShellState } from './shell-port.js';
 
+const blacklistExpiryAlarmName = 'blacklistUnlockExpiry';
+
 // One 15-second overlay pause per Focus session (see content.js pause button).
 const LOCKDOWN_PAUSE_SECONDS = 15;
 
@@ -250,6 +252,10 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
     else if (alarm.name === scheduleAlarmName) {
         await evaluateSchedule();
     }
+    else if (alarm.name === blacklistExpiryAlarmName) {
+        await gateActiveTabIfUnlockExpired();
+        await armBlacklistExpiryAlarm();
+    }
     // Every tick repaints the badge — this is what keeps the break-countdown
     // minutes fresh (the 1-min schedule heartbeat doubles as the badge clock).
     refreshBadge();
@@ -301,13 +307,48 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
     await startBlacklistReview(tabId, entry);
 });
 
+// Gate a tab that is already open on a blacklisted site once its unlock has
+// run out. Navigation alone misses this: a video left playing would stay
+// unlocked for as long as the tab is never reloaded.
+async function gateIfUnlockExpired(tab) {
+    if (!tab || !tab.id || !/^https?:\/\//i.test(tab.url || '')) return;
+    const [state, session] = await Promise.all([
+        chrome.storage.local.get(['blacklistEntries', 'blacklistUnlocks']),
+        getSession(),
+    ]);
+    if (session.lockdownActive || session.blacklistActiveSession) return;
+    const entry = findBlacklistEntry(tab.url, state.blacklistEntries);
+    if (!entry) return;
+    const until = (state.blacklistUnlocks || {})[entry.pattern];
+    // Only re-gate a site that was unlocked before; a first visit is the
+    // navigation handler's job.
+    if (!until || until > Date.now()) return;
+    await startBlacklistReview(tab.id, entry);
+}
+
+async function gateActiveTabIfUnlockExpired() {
+    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    await gateIfUnlockExpired(tab);
+}
+
+// One alarm at the next unlock expiry (alarms survive the worker sleeping).
+async function armBlacklistExpiryAlarm() {
+    const { blacklistUnlocks = {} } = await chrome.storage.local.get('blacklistUnlocks');
+    const next = Object.values(blacklistUnlocks).filter(t => t > Date.now()).sort((a, b) => a - b)[0];
+    if (next) chrome.alarms.create(blacklistExpiryAlarmName, { when: next + 1000 });
+}
+
 // --- Tab switches: card follows the user in Focus mode ---
 chrome.tabs.onActivated.addListener(async (activeInfo) => {
     const [{ lockdownWhitelist = [] }, { lockdownActive, lockedTabId }] =
         await Promise.all([
             chrome.storage.local.get('lockdownWhitelist'), getSession(),
         ]);
-    if (!lockdownActive || activeInfo.tabId === lockedTabId) return;
+    if (!lockdownActive) {
+        try { await gateIfUnlockExpired(await chrome.tabs.get(activeInfo.tabId)); } catch (_) {}
+        return;
+    }
+    if (activeInfo.tabId === lockedTabId) return;
 
     let newTab = null;
     try {
@@ -356,5 +397,6 @@ chrome.storage.onChanged.addListener((changes, area) => {
         refreshBadge();
         pushShellState();
     }
+    if (area === 'local' && changes.blacklistUnlocks) armBlacklistExpiryAlarm();
 });
 refreshBadge();
