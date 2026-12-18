@@ -20,6 +20,7 @@ INCLUDE=(
   content.css
   popup.html
   popup.js
+  create.js
   setup.html
   setup.js
   disclosure.html

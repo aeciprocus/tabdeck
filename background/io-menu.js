@@ -5,6 +5,7 @@
 
 const IO_MENU_IMAGE = 'anki-io-from-image';
 const IO_MENU_PAGE = 'anki-io-from-page';
+const ADD_MENU_SELECTION = 'anki-add-from-selection';
 
 export function setupContextMenus() {
     if (!chrome.contextMenus) return;
@@ -18,6 +19,11 @@ export function setupContextMenus() {
             id: IO_MENU_PAGE,
             title: 'Anki: Image Occlusion from a screenshot of this page',
             contexts: ['page'],
+        });
+        chrome.contextMenus.create({
+            id: ADD_MENU_SELECTION,
+            title: 'Anki: Add note from selection',
+            contexts: ['selection'],
         });
     });
 }
@@ -87,7 +93,26 @@ async function fetchImageAsDataUrl(url) {
     return blobToDataUrl(await resp.blob());
 }
 
+// Hand the selected text to the Create tab, then open the popup on it. Older
+// Chrome can't open the action popup from here, so fall back to a window.
+async function openCreateWithSelection(text) {
+    await chrome.storage.session.set({ createHandoff: { text, createdAt: Date.now() } });
+    try {
+        await chrome.action.openPopup();
+    } catch (e) {
+        await chrome.windows.create({
+            url: chrome.runtime.getURL('popup.html#create'),
+            type: 'popup', width: 440, height: 640,
+        });
+    }
+}
+
 export async function handleIoMenuClick(info, tab) {
+    if (info.menuItemId === ADD_MENU_SELECTION) {
+        const text = (info.selectionText || '').trim();
+        if (text) await openCreateWithSelection(text).catch(e => console.error('ADD-MENU:', e));
+        return;
+    }
     try {
         if (info.menuItemId === IO_MENU_IMAGE && info.srcUrl) {
             const dataUrl = await fetchImageAsDataUrl(info.srcUrl);

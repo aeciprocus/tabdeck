@@ -42,9 +42,6 @@ document.addEventListener('DOMContentLoaded', () => {
     const whitelistInput = document.getElementById('whitelist-input');
     const blacklistInput = document.getElementById('blacklist-input');
     const modelSelector = document.getElementById('model-selector');
-    const fieldsContainer = document.getElementById('fields-container');
-    const addBtn = document.getElementById('add-btn');
-    const tagsInput = document.getElementById('tags-input');
 
     const statusDot = document.getElementById('status-dot');
     const statusText = document.getElementById('status-text');
@@ -52,7 +49,6 @@ document.addEventListener('DOMContentLoaded', () => {
     const syncBtn = document.getElementById('sync-btn');
     const themeToggle = document.getElementById('theme-toggle');
 
-    let activeEditor = null;
     let statusInterval = null;
     let isSessionActive = false;
     // Set while we've asked the background to reconcile a stranded Focus state
@@ -335,7 +331,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const modelNames = await invokeAnkiConnect('modelNames');
         if (modelNames) {
-            modelSelector.innerHTML = '<option value="">Select Note Type</option>';
+            modelSelector.innerHTML = '';
             modelNames.forEach(name => {
                 const opt = document.createElement('option');
                 opt.value = name;
@@ -1098,95 +1094,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
 
-    // ... (Model/Add Card Logic remains the same) ...
-    modelSelector.addEventListener('change', async () => {
-        fieldsContainer.innerHTML = '';
-        const modelName = modelSelector.value;
-        if(!modelName) return;
-        
-        const fields = await invokeAnkiConnect('modelFieldNames', { modelName });
-        if (!fields) return;
-        fields.forEach(f => {
-            const div = document.createElement('div');
-            div.innerHTML = `<label>${f}</label><div class="editable-field" contenteditable="true" data-field="${f}"></div>`;
-            div.querySelector('.editable-field').addEventListener('focus', e => activeEditor = e.target);
-            fieldsContainer.appendChild(div);
-        });
-    });
-
-    // Inline result line under the Add button — errors used to vanish into
-    // the console (a duplicate note looked like "nothing happened").
-    const addStatus = document.getElementById('add-status');
-    function setAddStatus(text, ok) {
-        if (!addStatus) return;
-        addStatus.textContent = text;
-        addStatus.style.color = ok ? '#2e7d32' : 'var(--danger)';
-    }
-
-    addBtn.addEventListener('click', async () => {
-        const createDeckSel = document.getElementById('create-deck-selector');
-        const deck = createDeckSel?.value || deckSelector.value;
-        const model = modelSelector.value;
-        if (!deck || !model) return setAddStatus('Pick a note type and a deck first.', false);
-
-        const fields = {};
-        document.querySelectorAll('.editable-field').forEach(el => {
-            fields[el.dataset.field] = el.innerHTML;
-        });
-
-        setAddStatus('Adding…', true);
-        try {
-            await AnkiClient.invoke('addNote', {
-                note: { deckName: deck, modelName: model, fields: fields, tags: tagsInput.value.split(/\s+/).filter(Boolean) }
-            });
-            AnkiClient.noteResult(true);
-            setAddStatus(`Added to "${deck}".`, true);
-            document.querySelectorAll('.editable-field').forEach(el => el.innerHTML = '');
-        } catch (error) {
-            if (error.kind === 'api-error') {
-                let msg = `Anki refused the note: ${error.apiError}`;
-                if (/duplicate/i.test(error.apiError)) {
-                    msg = 'Duplicate: an identical note already exists.';
-                } else if (/cloze/i.test(error.apiError)) {
-                    msg = 'This note type is cloze-based, so the first field needs a {{c1::…}} deletion.';
-                } else if (/empty/i.test(error.apiError)) {
-                    msg = "The first field can't be empty.";
-                }
-                setAddStatus(msg, false);
-            } else {
-                setAddStatus('Connection problem, see the status bar below.', false);
-                const state = AnkiClient.classifyError(error);
-                if (state) {
-                    AnkiClient.noteResult(false, error);
-                    setConnectionIssue({ state, checkedAt: Date.now() });
-                }
-            }
-        }
-    });
-
-    // Formatting toolbar. The bullet button had a dead id mapping and ∫x / ✕
-    // were never wired at all — map commands to their real ids.
-    [['bold', 'bold-btn'], ['italic', 'italic-btn'], ['underline', 'underline-btn'],
-     ['insertUnorderedList', 'list-ul-btn'], ['superscript', 'sup-btn'],
-     ['subscript', 'sub-btn'], ['removeFormat', 'remove-format-btn']]
-        .forEach(([cmd, id]) => {
-            const btn = document.getElementById(id);
-            if (btn) btn.addEventListener('click', (e) => {
-                e.preventDefault();
-                if (activeEditor) { activeEditor.focus(); document.execCommand(cmd, false, null); }
-            });
-        });
-
-    // ∫x — wrap the selection in inline-math delimiters (rendered by KaTeX).
-    const latexBtn = document.getElementById('latex-inline-btn');
-    if (latexBtn) latexBtn.addEventListener('click', (e) => {
-        e.preventDefault();
-        if (!activeEditor) return;
-        activeEditor.focus();
-        const sel = window.getSelection();
-        const text = sel ? sel.toString() : '';
-        document.execCommand('insertText', false, `\\(${text || 'x'}\\)`);
-    });
+    // The Create tab lives in create.js.
 
     chrome.storage.onChanged.addListener((changes) => {
         if (changes.lockdownCardsCompleted || changes.lockdownTotalCards) {

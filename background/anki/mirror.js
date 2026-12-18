@@ -59,8 +59,16 @@ export async function deckHasAnythingDue(deckName) {
 }
 
 // Flip Anki's GUI into review mode for `deckName`. Result-or-null contract.
-export async function forceDeckReview(deckName) {
-    return invokeAnkiConnect('guiDeckReview', { name: deckName });
+// Retries: Anki rejects GUI calls while a collection operation (a sync, an
+// import, another add-on's write) is running, and that clears within a second
+// or two. Without the retry a busy Anki reads as "deck finished".
+export async function forceDeckReview(deckName, tries = 4, intervalMs = 500) {
+    for (let i = 0; i < tries; i++) {
+        if (i > 0) await new Promise(r => setTimeout(r, intervalMs));
+        const ok = await invokeAnkiConnect('guiDeckReview', { name: deckName });
+        if (ok) return ok;
+    }
+    return null;
 }
 
 // How many opening polls may reject `excludeCardId` before we accept it. Anki

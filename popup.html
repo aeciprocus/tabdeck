@@ -318,6 +318,26 @@
             padding: 4px; border-radius: 3px; color: var(--text);
         }
         .tool-btn:hover { background: var(--hover); }
+        .tool-btn { min-width: 26px; font-size: 13px; }
+        #fields-container label, label[for="tags-input"] {
+            display: block; font-size: 11px; color: var(--text-secondary); margin-bottom: 3px;
+        }
+        .editable-field img { max-width: 100%; height: auto; }
+        .editable-field.is-duplicate { border-color: var(--danger); }
+        #tags-input { margin-bottom: 4px; }
+        #tag-suggest { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; min-height: 4px; }
+        .tag-option {
+            border: 1px solid var(--border); background: transparent; color: var(--text);
+            border-radius: 3px; padding: 2px 6px; font-size: 11px; cursor: pointer;
+            max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl;
+        }
+        .tag-option:hover { background: var(--hover); }
+        .add-status { font-size: 12px; margin-top: 6px; min-height: 16px; color: var(--text-secondary); }
+        .add-status.error, .add-status.warn { color: var(--danger); }
+        .link-btn {
+            border: none; background: none; padding: 0; font: inherit; cursor: pointer;
+            color: var(--text); text-decoration: underline;
+        }
         
         .editable-field {
             min-height: 40px; max-height: 120px; overflow-y: auto;
@@ -692,7 +712,7 @@
     <div id="tab-add" class="tab-content">
         <div class="timer-row" style="margin-bottom: 12px;">
             <div class="timer-group">
-                <select id="model-selector" style="margin-bottom: 0;"><option>Loading Models...</option></select>
+                <select id="model-selector" style="margin-bottom: 0;"><option value="">Loading…</option></select>
                 <div class="timer-label">Type</div>
             </div>
             <div class="timer-group">
@@ -702,23 +722,24 @@
         </div>
         
         <div id="global-toolbar">
-            <button class="tool-btn" id="bold-btn"><b>B</b></button>
-            <button class="tool-btn" id="italic-btn"><i>I</i></button>
-            <button class="tool-btn" id="underline-btn"><u>U</u></button>
-            <button class="tool-btn" id="sup-btn" title="Superscript">x<sup>2</sup></button>
-            <button class="tool-btn" id="sub-btn" title="Subscript">x<sub>2</sub></button>
-            <button class="tool-btn" id="list-ul-btn" title="Bullet list">•</button>
-            <button class="tool-btn" id="latex-inline-btn">∫x</button>
-            <button class="tool-btn" id="remove-format-btn">✕</button>
+            <button type="button" class="tool-btn" id="bold-btn" title="Bold"><b>B</b></button>
+            <button type="button" class="tool-btn" id="italic-btn" title="Italic"><i>I</i></button>
+            <button type="button" class="tool-btn" id="underline-btn" title="Underline"><u>U</u></button>
+            <button type="button" class="tool-btn" id="sup-btn" title="Superscript">x<sup>2</sup></button>
+            <button type="button" class="tool-btn" id="sub-btn" title="Subscript">x<sub>2</sub></button>
+            <button type="button" class="tool-btn" id="list-ul-btn" title="Bullet list">•</button>
+            <button type="button" class="tool-btn" id="latex-inline-btn" title="Inline math">∫x</button>
+            <button type="button" class="tool-btn" id="cloze-btn" hidden>[…]</button>
+            <button type="button" class="tool-btn" id="remove-format-btn" title="Clear formatting" style="margin-left:auto;">T<sub>x</sub></button>
         </div>
 
-        <div id="fields-container">
-            <div style="text-align:center; padding: 20px; color: var(--text-secondary);">Select a Note Type</div>
-        </div>
+        <div id="fields-container"></div>
 
-        <input type="text" id="tags-input" placeholder="Tags...">
-        <button id="add-btn" class="btn btn-primary">Add Card</button>
-        <div id="add-status" style="font-size:12px; margin-top:6px; min-height:16px;"></div>
+        <label for="tags-input">Tags</label>
+        <input type="text" id="tags-input" autocomplete="off" spellcheck="false">
+        <div id="tag-suggest"></div>
+        <button id="add-btn" class="btn btn-primary">Add</button>
+        <div id="add-status" class="add-status" role="status"></div>
 
         <h2>Image Occlusion</h2>
         <button id="io-screenshot-btn" class="btn">Occlude a screenshot of this page</button>
@@ -754,5 +775,6 @@
     <script src="shared/support.js"></script>
     <script src="shared/diagnostics.js"></script>
     <script src="popup.js"></script>
+    <script src="create.js"></script>
 </body>
 </html>
