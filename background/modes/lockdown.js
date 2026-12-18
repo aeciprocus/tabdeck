@@ -2,7 +2,7 @@
 import { MSG } from '../../shared/messages.js';
 import { urlMatchesAnyPattern } from '../../shared/url-match.js';
 import { lockdownAlarmName } from '../scheduler.js';
-import { deckHasCardReady } from '../anki/mirror.js';
+import { deckHasCardReady, deckHasAnythingDue } from '../anki/mirror.js';
 import { sendMessage, broadcastMessageToAllTabs } from '../tabs.js';
 import { playChime } from '../audio.js';
 import { fetchAndShowCard } from '../session.js';
@@ -51,7 +51,15 @@ export async function engageLockdownSession() {
         return false;
     }
 
-    const ready = selectedDeck ? await deckHasCardReady(selectedDeck) : false;
+    let ready = selectedDeck ? await deckHasCardReady(selectedDeck) : false;
+    // A scheduled block locks even when Anki can't be reached: leaving Anki
+    // closed must not be a way to skip it. The overlay shows "Open Anki to
+    // continue" and retries (session.js); Emergency Unlock is the way out.
+    // A deck that is reachable but finished still doesn't lock.
+    if (!ready && selectedDeck) {
+        const { scheduleEngaged } = await getSession();
+        if (scheduleEngaged && (await deckHasAnythingDue(selectedDeck)) === null) ready = true;
+    }
     if (!ready) {
         const delay = await nextRecheckDelayMinutes();
         console.log(`LOCKDOWN: due but no cards available — rechecking in ${delay} minute(s).`);

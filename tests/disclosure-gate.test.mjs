@@ -79,9 +79,11 @@ test('evaluateSchedule engages once disclosure accepted', async () => {
 
     assert.equal(store.sessionState.scheduleEngaged, true);
     assert.equal(store.lockdownEnabled, true, 'engagement writes the setting via `extra`');
-    // The chain reached engageLockdownSession, which (deck not servable on the
-    // dead port) armed its 1-minute recheck — proof the gate passed through.
-    assert.ok(calls.alarmsCreated.some(a => a.name === 'ankiLockdownAlarm'));
+    // The chain reached engageLockdownSession. Anki is unreachable on the dead
+    // port, and a scheduled block locks anyway (closing Anki is not a way out)
+    // instead of arming a recheck.
+    assert.equal(store.sessionState.lockdownActive, true);
+    assert.ok(!calls.alarmsCreated.some(a => a.name === 'ankiLockdownAlarm'));
 });
 
 test('startBlacklistReview is inert without disclosure (no session, no token)', async () => {

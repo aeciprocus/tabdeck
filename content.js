@@ -2312,6 +2312,7 @@
             <div class="wait" id="anki-waiting" role="status">
                 <h2>Open Anki to continue</h2>
                 <p>Focus is still on. Your cards come back when Anki does.</p>
+                <p style="margin-top:10px; font-size:13px;">Emergency Unlock is in the TabDeck popup.</p>
             </div>`;
         clearInterval(ankiWaitTimer);
         ankiWaitTimer = setInterval(() => {
