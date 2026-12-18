@@ -26,6 +26,9 @@ export const MSG = Object.freeze({
     // report is assembled in the popup from storage, so this is the one fact it
     // cannot learn on its own: did the worker's router answer?
     PING: 'PING',
+    // The content script asks for KaTeX the first time a card on that page
+    // contains math (it is no longer loaded into every page).
+    LOAD_KATEX: 'LOAD_KATEX',
     // "More" menu (shared/card-menu.js → background/anki/card-actions.js).
     CARD_ACTION: 'CARD_ACTION',
     // Renderer v2: the overlay frame pulls card + session state itself, so

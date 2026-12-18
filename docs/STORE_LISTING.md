@@ -99,6 +99,7 @@ terminates in a review.
 | `alarms` | Drives the user's own review timers: passive-mode intervals, focus break countdowns, and a 1-minute schedule check. |
 | `tabs` | Opens the extension's own pages (setup, editor), shows the review overlay on the tab the user is viewing, and keeps the focus overlay consistent across the user's tabs. URLs are compared locally against the user's own white/blacklist; nothing is recorded. |
 | `contextMenus` | Adds three right-click entries: Image Occlusion from an image, Image Occlusion from a screenshot of the page, and Add note from the selected text. |
+| `scripting` | Loads the bundled math renderer (KaTeX) into a tab only when a flashcard shown there contains a formula, instead of into every page. Only files packaged with the extension are injected. |
 | `offscreen` | Plays card audio (an MV3 service worker cannot play sound). |
 | `unlimitedStorage` | Media-heavy cards (audio) can briefly exceed the default storage quota in the current rendering path. *(Planned for removal once the sandboxed renderer fully replaces the legacy path; media will then transfer in memory instead of storage.)* |
 
@@ -129,7 +130,8 @@ terminates in a review.
 >   shadow root on the page. Deck scripts never run on that path: card HTML is
 >   stripped of scripts, forms, frames and event handlers first, and the note
 >   type's CSS is inserted as text. The content script is large (about 3,300
->   lines) because it holds this renderer; KaTeX is bundled with it for math.
+>   lines) because it holds this renderer. KaTeX (bundled) is injected only
+>   into a tab that is showing a card with math, via `chrome.scripting`.
 > - The extension does nothing without desktop Anki and the AnkiConnect
 >   add-on (code 2055492159) running. To test: install Anki, add the add-on,
 >   restart Anki, then follow the setup page the extension opens.
@@ -156,7 +158,8 @@ terminates in a review.
 
 ## Pre-submission checklist
 
-- [ ] Phase 2 cutover done (legacy path removed, KaTeX out of content_scripts).
+- [ ] Phase 2 cutover done (legacy path removed). KaTeX is already out of
+      content_scripts: it loads on demand since 2026-12-18.
       Resolves the `unlimitedStorage` drop and shrinks the content script to
       its final reviewable size.
 - [ ] Permission drop applied (`unlimitedStorage`; `activeTab` removed 2026-12-17).

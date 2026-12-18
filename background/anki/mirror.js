@@ -208,6 +208,21 @@ export async function answerViaGui(ease, expectedCardId = null) {
     let result = await invokeAnkiConnect('guiAnswerCard', { ease: ease });
 
     if (result !== true) {
+        // "Not true" is not the same as "not rated": a slow or timed-out
+        // guiAnswerCard can have landed in Anki all the same. Retrying then
+        // would flip and rate the NEXT card, which nobody has seen. So look
+        // again first: if the reviewer has left the card, the rating took.
+        if (expectedCardId != null) {
+            const now = await invokeAnkiConnect('guiCurrentCard');
+            if (now && now.cardId !== expectedCardId) {
+                console.log('MIRROR: Answer reported failure but Anki has moved on — counting it as rated.');
+                return true;
+            }
+            if (!now) {
+                console.warn("MIRROR: Can't tell whether the answer landed — not retrying.");
+                return false;
+            }
+        }
         console.log("MIRROR: Direct answer failed. Attempting 'guiShowAnswer' first...");
         const showResult = await invokeAnkiConnect('guiShowAnswer');
         if (showResult === true) {

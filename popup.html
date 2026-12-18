@@ -8,7 +8,7 @@
             /* Existing variables... */
             --bg: #ffffff;
             --text: #37352f;
-            --text-secondary: #9b9a97;
+            --text-secondary: #6f6e69; /* 5:1 on white; the old #9b9a97 was 2.8:1 */
             --border: #e0e0e0;
             --hover: #f1f1ef;
             --active: #e1e1e0;
@@ -20,6 +20,7 @@
 
         /* Dark mode overrides */
         body.dark-mode {
+            color-scheme: dark; /* native select lists and scrollbars follow */
             --bg: #191919;
             --text: #d4d4d4;
             --text-secondary: #9b9a97;
@@ -240,15 +241,6 @@
         .btn-danger:hover { background: rgba(212, 76, 71, 0.05); }
 
         /* --- Dark mode buttons --- */
-        body.dark-mode .btn-primary {
-            background: #2e2e2e; /* Dark Grey instead of White */
-            color: white;        /* Keep text white */
-            border-color: #444;
-        }
-        
-        body.dark-mode .btn-primary:hover {
-            background: #404040;
-        }
 
         /* Secondary buttons go dark too */
         body.dark-mode .btn {
@@ -258,6 +250,16 @@
         }
         body.dark-mode .btn:hover {
             background: #404040;
+        }
+        /* The primary action stays the one light button, so it still reads as
+           primary. (After the secondary rule: same specificity, later wins.) */
+        body.dark-mode .btn-primary {
+            background: #d4d4d4;
+            color: #191919;
+            border-color: #d4d4d4;
+        }
+        body.dark-mode .btn-primary:hover {
+            background: #ffffff;
         }
 
         /* --- Timer Row --- */
@@ -517,7 +519,7 @@
 
         <div id="lockdown-status-panel" style="display:none;">
             <div style="font-weight: 600; font-size: 16px; margin-bottom: 4px;" id="lockdown-progress-text">0/10</div>
-            <div style="height: 4px; background: #ddd; width: 100%; border-radius: 2px;">
+            <div style="height: 4px; background: var(--border); width: 100%; border-radius: 2px;">
                 <div id="lockdown-progress-bar" style="height: 100%; width: 0%; border-radius: 2px;"></div>
             </div>
         </div>
@@ -774,6 +776,7 @@
         <button id="io-editor-btn" class="btn">Open Image Occlusion editor</button>
         <div style="font-size:11px; color:var(--text-secondary); margin-top:6px;">
             Or right-click any image on a page and choose "Anki: Image Occlusion from this image".
+            Needs the Image Occlusion Enhanced add-on in Anki (code 1374772155).
         </div>
     </div>
 

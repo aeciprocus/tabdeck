@@ -5,6 +5,7 @@ import '../shared/diagnostics.js'; // dual-context file; attaches Diagnostics to
 import { MSG } from '../shared/messages.js';
 import { urlMatchesAnyPattern, findBlacklistEntry } from '../shared/url-match.js';
 import { invokeAnkiConnectOk } from './anki/invoke.js';
+import { forceDeckReview } from './anki/mirror.js';
 import {
     reviewAlarmName, lockdownAlarmName, autoResumeAlarmName, scheduleAlarmName,
     armScheduleHeartbeat,
@@ -74,6 +75,10 @@ function clearNoCardsMemory() {
         ['deckConfirmedEmptyAt', 'lockdownRecheckMisses', 'lastNoCardsToastAt']);
 }
 
+// katex-quirks.js first: it swallows the one warning KaTeX logs on pages
+// without a doctype.
+const KATEX_FILES = ['shared/katex-quirks.js', 'vendor/katex/katex.min.js', 'vendor/katex/mhchem.min.js'];
+
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     (async () => {
         if (request.type === MSG.V2_REGISTER) {
@@ -111,6 +116,24 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
             }
         }
         else if (request.type === MSG.EMERGENCY_UNLOCK) await emergencyUnlock();
+        else if (request.type === MSG.LOAD_KATEX) {
+            // Into the asking frame's isolated world, next to content.js.
+            // Bundled files only; nothing is fetched.
+            let ok = false;
+            if (sender.tab) {
+                try {
+                    await chrome.scripting.executeScript({
+                        target: { tabId: sender.tab.id, frameIds: [sender.frameId ?? 0] },
+                        files: KATEX_FILES,
+                    });
+                    ok = true;
+                } catch (e) {
+                    console.warn('ROUTER: could not load KaTeX into the tab:', e?.message || e);
+                }
+            }
+            sendResponse({ ok });
+            return;
+        }
         else if (request.type === MSG.SCHEDULE_UPDATED) {
             armScheduleHeartbeat();
             await evaluateSchedule();
@@ -184,6 +207,16 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
                 // for Anki's reviewer to actually move off it; sameCard actions
                 // (mark) re-render the very same card and must not.
                 if (result.advance) {
+                    // Suspend, reset, set due date and delete change the
+                    // collection, not the reviewer: Anki's reviewer keeps
+                    // holding the retired card (checked live, 2026-12-18), so
+                    // waiting for it to move on just re-served that card.
+                    // Rebuild the reviewer from the new queue instead. Safe
+                    // here — the action has returned, so no answer is in flight.
+                    if (!result.sameCard) {
+                        const { selectedDeck } = await chrome.storage.local.get('selectedDeck');
+                        if (selectedDeck) await forceDeckReview(selectedDeck);
+                    }
                     await fetchAndShowCard(result.sameCard ? null : (request.cardId || null));
                 }
             }

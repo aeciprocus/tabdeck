@@ -200,6 +200,8 @@
             typedAnswer,
             imageDataUrls: currentCard.imageDataUrls || {},
             audio: currentCard.audio || [],
+            audioQ: currentCard.audioQ,
+            audioA: currentCard.audioA,
             storage: storageSnapshot,
             theme: { dark },
             mode,

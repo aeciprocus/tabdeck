@@ -218,3 +218,29 @@ test('BUG: a card re-shown after being answered autoplays its audio again', asyn
     await autoplayCardAudio(401, 'question', ['word.mp3']);
     assert.equal(plays(), 2, 'second showing of the card stayed silent');
 });
+
+// Live Anki (2026-12-18): guiAnswerCard on the question side returns false and
+// the card stays, so the show-then-rate retry is right there. But a rating
+// that reports failure after landing must not be retried onto the next card.
+test('a "failed" rating that actually landed is not retried onto the next card', async () => {
+    const { answerViaGui } = await import('../background/anki/mirror.js');
+    const calls = [];
+    let current = 1;
+    const prevFetch = globalThis.fetch;
+    globalThis.fetch = async (_url, init) => {
+        const { action } = JSON.parse(init.body);
+        calls.push(action);
+        let result = null;
+        if (action === 'guiCurrentCard') result = { cardId: current };
+        else if (action === 'guiAnswerCard') { current = 2; result = null; } // landed, reported nothing
+        else if (action === 'guiShowAnswer') result = true;
+        return { status: 200, json: async () => ({ result, error: null }) };
+    };
+    try {
+        assert.equal(await answerViaGui(3, 1), true);
+        assert.equal(calls.filter(a => a === 'guiAnswerCard').length, 1);
+        assert.ok(!calls.includes('guiShowAnswer'));
+    } finally {
+        globalThis.fetch = prevFetch;
+    }
+});

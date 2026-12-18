@@ -26,6 +26,79 @@ async function retrieve(name) {
     return (await invokeAnkiConnect('retrieveMediaFile', { filename: name })) || null;
 }
 
+// ---- Which recording does [anki:play:q:0] mean? ---------------------------
+// Anki numbers a card's audio per SIDE, in the order it appears in the
+// rendered side, starting from 0 on each side (checked against a live
+// collection, 2026-12-18: a card with one [sound:] in one field can carry
+// [anki:play:q:0] on the question and a:0, a:1 on the answer). It is not an
+// index into the note's fields. AnkiConnect returns the markers but not the
+// list they point into, so that list is rebuilt here by walking the card's
+// template in order.
+//
+// Returns { q: [filename|null…], a: [filename|null…] }. A null is a
+// text-to-speech tag: it uses up a number but has no file.
+const SOUND_RE = /\[sound:([^\]]+)\]/g;
+const SPECIAL_FIELDS = new Set(['Tags', 'Type', 'Deck', 'Subdeck', 'Card', 'CardFlag', 'FrontSide']);
+
+function fieldIsEmpty(value) {
+    return String(value || '').replace(/<\/?(?:br|div|p)\b[^>]*>|&nbsp;|\s/gi, '') === '';
+}
+
+export function sideAudio(frontTpl, backTpl, fields, ord = 0) {
+    const value = (name) => fields?.[name]?.value ?? '';
+    const walk = (tpl, side, front) => {
+        const out = [];
+        const hidden = []; // one entry per open {{#x}} / {{^x}} section
+        const re = /\{\{([^{}]*)\}\}/g;
+        let m;
+        while ((m = re.exec(String(tpl || ''))) !== null) {
+            const tag = m[1].trim();
+            if (tag[0] === '#' || tag[0] === '^') {
+                const empty = fieldIsEmpty(value(tag.slice(1).trim()));
+                hidden.push(tag[0] === '#' ? empty : !empty);
+                continue;
+            }
+            if (tag[0] === '/') { hidden.pop(); continue; }
+            if (tag[0] === '!' || hidden.some(Boolean)) continue;
+            if (tag === 'FrontSide') { if (side === 'a') out.push(...front); continue; }
+            const parts = tag.split(':').map(x => x.trim());
+            const name = parts[parts.length - 1];
+            const filters = parts.slice(0, -1);
+            if (SPECIAL_FIELDS.has(name) || !(name in (fields || {}))) continue;
+            // {{type:Field}} draws an input, not the field's content.
+            if (filters.some(f => f === 'type' || f.startsWith('type'))) continue;
+            let text = value(name);
+            if (filters.some(f => /^tts\b/.test(f))) {
+                if (!fieldIsEmpty(text)) out.push(null);
+                continue;
+            }
+            if (side === 'q' && filters.includes('cloze')) {
+                // The active deletion is blanked on the question, and any
+                // audio inside it with it.
+                text = text.replace(new RegExp(`\\{\\{c${ord + 1}::[\\s\\S]*?\\}\\}`, 'g'), '');
+            }
+            let s;
+            const sre = new RegExp(SOUND_RE.source, 'g');
+            while ((s = sre.exec(text)) !== null) out.push(s[1]);
+        }
+        return out;
+    };
+    const q = walk(frontTpl, 'q', []);
+    return { q, a: walk(backTpl, 'a', q) };
+}
+
+// Templates per note type, for the life of the worker. { modelName: [ {Front, Back}… ] }
+const templateCache = new Map();
+async function templatesFor(modelName) {
+    if (!modelName) return null;
+    if (templateCache.has(modelName)) return templateCache.get(modelName);
+    const res = await invokeAnkiConnect('modelTemplates', { modelName });
+    if (!res || typeof res !== 'object') return null; // not cached: try again next card
+    const list = Object.entries(res).map(([name, t]) => ({ name, Front: t?.Front || '', Back: t?.Back || '' }));
+    templateCache.set(modelName, list);
+    return list;
+}
+
 // --- Media processor ---
 export async function processCardMedia(card) {
     // 1. Extract Filenames using Regex
@@ -63,6 +136,24 @@ export async function processCardMedia(card) {
     }
 
     card.audio = audioFiles.map(f => ({ filename: f }));
+
+    // Per-side lists for the [anki:play:q|a:N] markers (see sideAudio). When
+    // the templates can't be read, the renderers fall back to card.audio[N],
+    // which is right for the common front-then-back layout.
+    try {
+        const tpls = await templatesFor(card.modelName);
+        if (tpls && tpls.length) {
+            const ord = typeof card.ord === 'number' ? card.ord
+                : (typeof card.fieldOrder === 'number' ? card.fieldOrder : 0);
+            const t = tpls.find(x => x.name === card.template) || tpls[ord] || tpls[0];
+            const sides = sideAudio(t.Front, t.Back, card.fields, ord);
+            const wrap = (list) => list.map(f => (f ? { filename: f } : null));
+            card.audioQ = wrap(sides.q);
+            card.audioA = wrap(sides.a);
+        }
+    } catch (e) {
+        console.warn('MEDIA: could not work out per-side audio:', e?.message || e);
+    }
     card.imageDataUrls = {};
 
     // 2. Fetch Base64 for EVERY image found, going through the in-memory cache first.

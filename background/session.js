@@ -197,6 +197,10 @@ async function doFetchAndShowCard(justAnsweredCardId) {
             ord: typeof currentCard.fieldOrder === 'number' ? currentCard.fieldOrder : 0,
             nextReviews: currentCard.nextReviews,
             deckName: currentCard.deckName,
+            // Note type + card template name: media.js reads the template to
+            // work out which recording each audio marker means.
+            modelName: currentCard.modelName,
+            template: currentCard.template,
             // Raw note fields ({name: {value, order}}). Needed for: audio
             // filenames ([sound:] only survives in fields), type-in answers,
             // and the in-session field editor.

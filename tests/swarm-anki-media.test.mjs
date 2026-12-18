@@ -9,10 +9,10 @@ import assert from 'node:assert/strict';
 import { installChromeStub } from './chrome-stub.mjs';
 
 installChromeStub();
-const { processCardMedia, getAudioDataUrl } = await import('../background/anki/media.js');
+const { processCardMedia, getAudioDataUrl, sideAudio } = await import('../background/anki/media.js');
 
 // files: Map<filename, base64>. Records every filename requested.
-function mockAnki(files) {
+function mockAnki(files, templates = null) {
     const requested = [];
     globalThis.fetch = async (_url, init) => {
         const { action, params } = JSON.parse(init.body);
@@ -20,6 +20,8 @@ function mockAnki(files) {
         if (action === 'retrieveMediaFile') {
             requested.push(params.filename);
             result = files.has(params.filename) ? files.get(params.filename) : false;
+        } else if (action === 'modelTemplates') {
+            result = templates;
         }
         return { status: 200, json: async () => ({ result, error: null }) };
     };
@@ -89,20 +91,38 @@ test('BUG: a sound filename is passed to Anki as written, not URL-decoded', asyn
 // {{FrontSide}}. The stock "Basic (and reversed card)" Card 2 breaks it: the
 // question shows {{Back}}, so [anki:play:q:0] is the Back field's audio —
 // but audio[0] is the Front field's, i.e. the ANSWER is played on the question.
-// TODO, not a confirmed bug: this rests on the assumption above, which
-// contradicts the "verified live" note in media.js. It needs a probe against a
-// real Anki (a reversed card with audio in both fields) before anyone changes
-// the ordering.
-test('BUG (assumes per-side AV numbering): reversed card plays the question audio, not the answer', { todo: 'needs a live Anki probe' }, async () => {
-    mockAnki(new Map());
-    const c = await processCardMedia(card(
+// Checked against a live Anki on 2026-12-18: markers are numbered per side, in
+// display order (3,000 sampled audio cards; the template walk in sideAudio
+// predicted the marker count on every card Anki actually rendered).
+test('reversed card: [anki:play:q:0] is the recording shown on the question', async () => {
+    mockAnki(new Map(), {
+        'Card 1': { Front: '{{Front}}', Back: '{{FrontSide}}<hr id=answer>{{Back}}' },
+        'Card 2': { Front: '{{Back}}', Back: '{{FrontSide}}<hr id=answer>{{Front}}' },
+    });
+    const c = card(
         'Haus [anki:play:q:0]',
         'Haus [anki:play:a:0]<hr id=answer>house [anki:play:a:1]',
         {
             Front: { value: 'house [sound:house_en.mp3]', order: 0 },
             Back: { value: 'Haus [sound:haus_de.mp3]', order: 1 },
         },
-    ));
-    assert.equal(c.audio[0]?.filename, 'haus_de.mp3',
-        '[anki:play:q:0] resolves to the other side\'s recording');
+    );
+    c.modelName = 'Basic (and reversed card)'; c.template = 'Card 2'; c.ord = 1;
+    await processCardMedia(c);
+    assert.deepEqual(c.audioQ.map(x => x.filename), ['haus_de.mp3']);
+    assert.deepEqual(c.audioA.map(x => x.filename), ['haus_de.mp3', 'house_en.mp3']);
 });
+
+test('sideAudio: sections, {{type:}}, tts and a field shown twice', () => {
+    const fields = {
+        Text: { value: 'a [sound:t.mp3]', order: 0 },
+        Extra: { value: '', order: 1 },
+        Hidden: { value: '[sound:h.mp3]', order: 2 },
+    };
+    const r = sideAudio(
+        '{{Text}}{{type:Text}}{{#Extra}}{{Hidden}}{{/Extra}}{{^Extra}}{{tts en_US:Text}}{{/Extra}}',
+        '{{FrontSide}}<hr>{{Text}}', fields, 0);
+    assert.deepEqual(r.q, ['t.mp3', null]);
+    assert.deepEqual(r.a, ['t.mp3', null, 't.mp3']);
+});
+

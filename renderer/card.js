@@ -109,11 +109,16 @@
     }
 
     // [anki:play:q|a:N] markers and legacy [sound:...] → play buttons.
-    // VERIFIED behavior: both q and a markers index DIRECTLY into card.audio
-    // (built by the background from the note's fields in field order).
-    function replaceAudioMarkers(html, audio) {
-        let out = html.replace(/\[anki:play:([qa]):(\d+)\]/g, (match, _side, indexStr) => {
-            const filename = audio?.[parseInt(indexStr, 10)]?.filename;
+    // Anki numbers the markers per side, in display order. `sides` carries
+    // those two lists ({ q, a }, rebuilt by the background — media.js
+    // sideAudio); `audio`, every file in field order, is the fallback when
+    // they are missing.
+    function replaceAudioMarkers(html, audio, sides) {
+        let out = html.replace(/\[anki:play:([qa]):(\d+)\]/g, (match, side, indexStr) => {
+            const index = parseInt(indexStr, 10);
+            const list = sides?.[side];
+            const entry = (Array.isArray(list) && index < list.length) ? list[index] : audio?.[index];
+            const filename = entry?.filename;
             if (filename) {
                 return `<button class="anki-audio-button" data-audio-src="${escapeHTML(filename)}">&#9654;</button>`;
             }
@@ -581,8 +586,9 @@
         // String stage (order matters and mirrors legacy): type-in swap →
         // anki-mathjax → audio markers.
         const prepared = prepareTypeIn(payload, payload.question || '', payload.answer || '');
-        const qHtml = replaceAudioMarkers(convertAnkiMathjax(prepared.question), payload.audio);
-        const aHtml = replaceAudioMarkers(convertAnkiMathjax(prepared.answer), payload.audio);
+        const sides = { q: payload.audioQ, a: payload.audioA };
+        const qHtml = replaceAudioMarkers(convertAnkiMathjax(prepared.question), payload.audio, sides);
+        const aHtml = replaceAudioMarkers(convertAnkiMathjax(prepared.answer), payload.audio, sides);
 
         // DOM stage. Both sides are present in the answer document (question
         // hidden) — one-by-one hint extraction, replay-with-FrontSide-audio,

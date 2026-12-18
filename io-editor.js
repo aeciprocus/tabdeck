@@ -341,6 +341,9 @@ document.addEventListener('DOMContentLoaded', () => {
         return buildSvg(lines);
     }
 
+    // Said as soon as the page knows, not after the masks are drawn.
+    const NEEDS_IOE = "This editor makes cards for the Image Occlusion Enhanced note type, which your Anki doesn't have yet. In Anki: Tools → Add-ons → Get Add-ons, code 1374772155, then restart Anki and reload this page.";
+
     // --- create the notes ---
     async function createNotes() {
         if (!img) return setStatus('Load an image first (paste or choose a file).', 'err');
@@ -348,7 +351,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const deck = deckSelect.value;
         const model = modelSelect.value;
         if (!deck) return setStatus('Pick a deck.', 'err');
-        if (!model) return setStatus('No Image Occlusion Enhanced note type found in your collection.', 'err');
+        if (!model) return setStatus(NEEDS_IOE, 'err');
         const mode = document.querySelector('input[name="io-mode"]:checked')?.value || 'ao';
 
         createBtn.disabled = true;
@@ -416,10 +419,16 @@ document.addEventListener('DOMContentLoaded', () => {
             setStatus(`Created ${okCount} card${okCount === 1 ? '' : 's'} in "${deck}".` +
                 (okCount < notes.length ? `\n${notes.length - okCount} failed, check Anki.` : '') +
                 '\nDraw new masks to make more, or close this tab.', 'ok');
+            // The masks are spent: left in place, a second click on Create
+            // would add the same cards again.
+            rects = [];
+            selected = -1;
+            updateShapeCount();
+            draw();
         } catch (e) {
             setStatus('Failed: ' + (e.message || e), 'err');
         } finally {
-            createBtn.disabled = false;
+            createBtn.disabled = !modelSelect.value;
         }
     }
     createBtn.addEventListener('click', createNotes);
@@ -429,7 +438,10 @@ document.addEventListener('DOMContentLoaded', () => {
         // Theme follows the popup's dark-mode setting.
         try {
             const { darkMode } = await chrome.storage.local.get('darkMode');
-            if (darkMode) document.body.classList.add('dark');
+            const dark = darkMode !== undefined
+                ? !!darkMode
+                : window.matchMedia('(prefers-color-scheme: dark)').matches;
+            if (dark) document.body.classList.add('dark');
         } catch (_) {}
 
         // Decks + IOE note types.
@@ -452,8 +464,10 @@ document.addEventListener('DOMContentLoaded', () => {
             if (ioeModels.length === 0) {
                 const o = document.createElement('option');
                 o.value = '';
-                o.textContent = '⚠ No "Image Occlusion Enhanced" note type';
+                o.textContent = 'Image Occlusion Enhanced not installed';
                 modelSelect.appendChild(o);
+                createBtn.disabled = true;
+                setStatus(NEEDS_IOE, 'err');
             } else {
                 ioeModels.forEach(m => {
                     const o = document.createElement('option');

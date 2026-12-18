@@ -355,8 +355,16 @@ document.addEventListener('DOMContentLoaded', () => {
         ]);
 
         // Initialize Theme
+        // No choice made yet: start from the system's theme and store it, so
+        // the card overlay and the other pages agree with the popup.
         chrome.storage.local.get(['darkMode'], (data) => {
-            applyTheme(data.darkMode);
+            if (data.darkMode === undefined) {
+                const dark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+                applyTheme(dark);
+                chrome.storage.local.set({ darkMode: dark });
+            } else {
+                applyTheme(data.darkMode);
+            }
         });
 
         // Paint today's finished-card count into the footer badge. Recompute
@@ -398,7 +406,15 @@ document.addEventListener('DOMContentLoaded', () => {
         // Start the live timer immediately
         startLiveStatusUpdates();
 
-        // Everything that needs Anki.
+        await loadFromAnki();
+    }
+
+    // Everything the popup needs from Anki: the deck list with counts, the
+    // note types, and the saved deck selected. Runs at open, and again when
+    // Anki comes up while the popup is still open — without that, opening the
+    // popup before Anki left "Anki not connected" and empty pickers until the
+    // popup was closed and reopened.
+    async function loadFromAnki() {
         await populateDeckPicker();
 
         const modelNames = await invokeAnkiConnect('modelNames');
@@ -412,12 +428,18 @@ document.addEventListener('DOMContentLoaded', () => {
             });
         }
 
-        if (data.selectedDeck) deckSelector.value = data.selectedDeck;
+        // (populateDeckPicker has already selected the saved deck.)
         refreshDueCount(deckSelector.value);
         // Setting deckSelector.value doesn't fire a change event, so we have
         // to repaint the footer counts manually for the restored deck.
         refreshFooterCountsForSelectedDeck();
     }
+    chrome.storage.onChanged.addListener((changes, area) => {
+        if (area !== 'local' || !changes.ankiState) return;
+        const connected = changes.ankiState.newValue?.state === 'CONNECTED';
+        const haveDecks = !!deckSelector.options[0]?.dataset.deckName;
+        if (connected && !haveDecks) loadFromAnki();
+    });
 
     // --- Core Functions ---
 
@@ -475,6 +497,26 @@ document.addEventListener('DOMContentLoaded', () => {
         lockdownProgressBar.style.width = `${pct}%`;
     }
 
+    // The number inputs carry min/max, but those only style the field — a
+    // typed "-3" or "99999" was saved and run as-is.
+    const NUMBER_LIMITS = [
+        [timerMinutes, 0, 1440, 5], [timerSeconds, 0, 59, 0],
+        [lockdownMinutes, 0, 1440, 5], [lockdownSeconds, 0, 59, 0],
+        [cardsPerLockdown, 1, 999, 10], [autoResumeDelay, 1, 1440, 30],
+    ];
+    function clampNumberField(el, lo, hi, fallback) {
+        if (!el) return;
+        const n = parseInt(el.value, 10);
+        el.value = String(Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : fallback);
+    }
+    function clampNumberFields() {
+        for (const [el, lo, hi, fallback] of NUMBER_LIMITS) clampNumberField(el, lo, hi, fallback);
+    }
+    // Capture phase: runs before the fields' own change handlers save them.
+    for (const [el, lo, hi, fallback] of NUMBER_LIMITS) {
+        if (el) el.addEventListener('change', () => clampNumberField(el, lo, hi, fallback), true);
+    }
+
     async function startTimer(mode) {
         const isLockdown = mode === 'lockdown';
         const selectedDeck = deckSelector.value;
@@ -483,6 +525,10 @@ document.addEventListener('DOMContentLoaded', () => {
         // Focus needs the one-time disclosure first (opens disclosure.html and
         // bails until it's been accepted). Passive mode is never gated.
         if (isLockdown && !(await ensureFocusDisclosure())) return;
+
+        // What is saved and run is what the fields show: out-of-range or
+        // empty numbers are put back in range, in the field, first.
+        clampNumberFields();
 
         // Validate the lockdown length BEFORE any side effects. Doing it later
         // (the old order) meant a too-short timer had already saved settings and
@@ -494,7 +540,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const totalSec = (parseInt(lockdownMinutes.value, 10) || 0) * 60
                            + (parseInt(lockdownSeconds.value, 10) || 0);
             if (totalSec < 60) {
-                lockdownMinutes.setCustomValidity('The interval must be at least 1 minute.');
+                lockdownMinutes.setCustomValidity('The break must be at least 1 minute.');
                 lockdownMinutes.reportValidity();
                 lockdownMinutes.addEventListener('input',
                     () => lockdownMinutes.setCustomValidity(''), { once: true });
@@ -1458,7 +1504,12 @@ document.addEventListener('DOMContentLoaded', () => {
             anchorDay = anchorSlot = curDay = curSlot = null;
             persist();
         });
-        if (clearBtn) clearBtn.addEventListener('click', () => { if (!editable) return; draft = blank(); render(); persist(); });
+        if (clearBtn) clearBtn.addEventListener('click', () => {
+            if (!editable) return;
+            const painted = draft.some(day => day.some(Boolean));
+            if (painted && !confirm('Clear the whole week?\n\nEvery scheduled block is removed.')) return;
+            draft = blank(); render(); persist();
+        });
         if (workdaysBtn) workdaysBtn.addEventListener('click', () => {
             if (!editable) return;
             for (let day = 1; day <= 5; day++)

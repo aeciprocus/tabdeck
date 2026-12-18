@@ -223,12 +223,16 @@
 
         // 1. Handle [anki:play:q:N] AND [anki:play:a:N] markers (modern Anki
         //    replaces [sound:...] with these in the rendered HTML — q on the
-        //    question side, a on the answer side). Both index into card.audio,
-        //    which the background builds from the note's fields in field order.
-        processedHtml = processedHtml.replace(/\[anki:play:([qa]):(\d+)\]/g, (match, _side, indexStr) => {
+        //    question side, a on the answer side). Anki numbers them per
+        //    side, in display order; the background rebuilds those two lists
+        //    (card.audioQ / card.audioA, see media.js sideAudio). card.audio —
+        //    every file in field order — is the fallback when it couldn't.
+        processedHtml = processedHtml.replace(/\[anki:play:([qa]):(\d+)\]/g, (match, side, indexStr) => {
             const index = parseInt(indexStr, 10);
-            const filename = card.audio?.[index]?.filename;
-            if (filename) return `<button class="anki-audio-button" data-audio-src="${filename}">&#9654; Play Audio</button>`;
+            const list = side === 'q' ? card.audioQ : card.audioA;
+            const entry = (Array.isArray(list) && index < list.length) ? list[index] : card.audio?.[index];
+            const filename = entry?.filename;
+            if (filename) return `<button class="anki-audio-button" data-audio-src="${escapeHTML(filename)}">&#9654; Play Audio</button>`;
             // No file is the normal case for {{tts ...}} templates: Anki leaves
             // the same marker for text-to-speech, which has no media file to
             // fetch. Not an error, so it stays out of the Errors panel.
@@ -949,7 +953,10 @@
                the theme color (legacy behavior). Note types that ship
                night_mode styles render with their own palette instead — the
                card looks like it does in Anki. */
-            .anki-card-content p, .anki-card-content div, .anki-card-content span {
+            /* Not inside rendered math: KaTeX hides spacer glyphs with an
+               inline color: transparent, and this would paint them back in
+               (a stray "X" over the 2 in H2O). Math inherits the color. */
+            .anki-card-content p, .anki-card-content div, .anki-card-content span:not(.katex *) {
                 color: ${theme.text} !important;
             }` : ''}
             /* Anki separates question and answer with <hr id=answer>; give it
@@ -1910,10 +1917,12 @@
     }
 
     // -------- KaTeX math rendering --------
-    // We bundle KaTeX as a content_script so `window.katex` is in the same
-    // isolated world as this script — no message-passing, no MAIN-world
-    // injection, no Trusted-Types violations (KaTeX builds output via
-    // createElement, never innerHTML=). CSS is loaded from the extension
+    // KaTeX is bundled, but not loaded into every page: it is about 300 KB of
+    // script and most pages never show a card with math. The first card that
+    // contains math asks the background to inject it into this script's own
+    // isolated world (see loadKatex) — still no MAIN-world injection and no
+    // Trusted-Types violations (KaTeX builds output via createElement, never
+    // innerHTML=). CSS is loaded from the extension
     // package, with font URLs rewritten to absolute chrome-extension:// URLs
     // so the @font-face rules resolve inside the shadow root.
 
@@ -2034,8 +2043,34 @@
         walk(root);
     }
 
+    let katexLoading = null;
+    function loadKatex() {
+        if (typeof katex !== 'undefined') return Promise.resolve(true);
+        if (!katexLoading) {
+            katexLoading = chrome.runtime.sendMessage({ type: 'LOAD_KATEX' })
+                .then(r => !!r?.ok && typeof katex !== 'undefined')
+                .catch(() => false)
+                .finally(() => { katexLoading = null; });
+        }
+        return katexLoading;
+    }
+    function hasMath(el) {
+        const text = el?.textContent || '';
+        return MATH_DELIMS.some(d => text.includes(d.open));
+    }
+
     function renderMathInCard() {
         if (!shadowRoot) return;
+        const qEl = shadowRoot.getElementById('anki-question');
+        const aEl = shadowRoot.getElementById('anki-answer');
+        if (!hasMath(qEl) && !hasMath(aEl)) return;
+        if (typeof katex === 'undefined') {
+            // Render whatever card is on screen once it has loaded (it may be
+            // a different card by then; this re-reads the DOM). A failed load
+            // leaves the TeX source visible, as a missing KaTeX always did.
+            loadKatex().then(ok => { if (ok) renderMathInCard(); });
+            return;
+        }
         // Async CSS inject is safe to fire-and-forget; math rendering doesn't
         // depend on the stylesheet being present, it just looks plain until
         // it lands.

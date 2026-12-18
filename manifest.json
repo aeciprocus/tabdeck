@@ -10,6 +10,7 @@
     "offscreen",
     "tabs",
     "contextMenus",
+    "scripting",
     "unlimitedStorage"
   ],
   "host_permissions": [
@@ -42,7 +43,7 @@
   "content_scripts": [
     {
       "matches": ["http://*/*", "https://*/*"],
-      "js": ["shared/katex-quirks.js", "vendor/katex/katex.min.js", "vendor/katex/mhchem.min.js", "shared/card-menu.js", "content.js"],
+      "js": ["shared/card-menu.js", "content.js"],
       "css": ["content.css"],
       "run_at": "document_idle"
     }
