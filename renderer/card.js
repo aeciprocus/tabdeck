@@ -35,8 +35,18 @@
     // ---- Anki environment stubs ----
     // pycmd/bridgeCommand are the desktop app's Python IPC bridge; there is
     // nothing on the other end in a browser (AnkiWeb has the same limitation).
-    window.pycmd = () => false;
-    window.bridgeCommand = () => false;
+    // Two of its commands are the reviewer's own, and interactive note types
+    // put them on their buttons ("Next" = pycmd("ans"), then pycmd("ease3")):
+    // pass those on so such cards work as they do in Anki. A rating needs a
+    // real click or key press in the card, so a template can't rate on load.
+    function bridge(cmd) {
+        const c = String(cmd || '');
+        if (c === 'ans') send({ t: 'bridge', cmd: c });
+        else if (/^ease[1-4]$/.test(c) && navigator.userActivation?.isActive) send({ t: 'bridge', cmd: c });
+        return false;
+    }
+    window.pycmd = bridge;
+    window.bridgeCommand = bridge;
 
     // ---- Storage shim ----
     // Sandboxed documents throw on localStorage/sessionStorage access. Deck JS
@@ -682,7 +692,24 @@
             replayFiles = a;
         }
         send({ t: 'rendered', autoplayFiles, replayFiles });
+
+        // The answer is a new document, so it opens at the top. When it
+        // repeats the question ({{FrontSide}}) with no <hr id=answer> to mark
+        // where the new part starts, stay where the reader was: on a long
+        // question that is next to the choices, where the result appears.
+        const probe = qHtml.replace(/<script[\s\S]*?<\/script>/gi, '').trim().slice(0, 80);
+        if (isAnswer && payload.scrollY > 0 && probe && aHtml.includes(probe) && !aEl.querySelector('#answer')) {
+            const restore = () => window.scrollTo(0, payload.scrollY);
+            requestAnimationFrame(restore);
+            setTimeout(restore, 120);
+        }
     }
+
+    let scrollTimer = null;
+    window.addEventListener('scroll', () => {
+        if (scrollTimer) return;
+        scrollTimer = setTimeout(() => { scrollTimer = null; send({ t: 'scroll', y: Math.round(window.scrollY) }); }, 120);
+    }, { passive: true });
 
     // Keys that belong to the shell (answer flow), relayed up when the user's
     // focus is inside this document. One-by-one keys (n, ,) are handled

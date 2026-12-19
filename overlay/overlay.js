@@ -175,6 +175,12 @@
                 typedAnswer = String(msg.value ?? '');
             } else if (msg.t === 'type-enter') {
                 showAnswer();
+            } else if (msg.t === 'scroll') {
+                if (side === 'question') questionScrollY = Number(msg.y) || 0;
+            } else if (msg.t === 'bridge') {
+                // The template's own buttons (see pycmd in renderer/card.js).
+                if (msg.cmd === 'ans') showAnswer();
+                else if (/^ease[1-4]$/.test(msg.cmd)) answer(parseInt(msg.cmd.slice(4), 10));
             } else if (msg.t === 'key') {
                 if (SANDBOX_RELAY_KEYS.has(msg.key) && !msg.ctrlKey && !msg.metaKey) handleKey(msg);
             }
@@ -194,7 +200,9 @@
         else if (poke.event === 'key') handleKey(poke);
     });
 
+    let questionScrollY = 0;
     function renderSide(newSide) {
+        if (newSide === 'question') questionScrollY = 0;
         side = newSide;
         setStatus('');
         closeFieldEditor();
@@ -216,6 +224,7 @@
             storage: storageSnapshot,
             theme: { dark },
             mode,
+            scrollY: newSide === 'answer' ? questionScrollY : 0,
         });
         controls.hidden = false;
         showAnswerBtn.hidden = side !== 'question';

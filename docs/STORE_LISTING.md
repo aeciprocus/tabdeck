@@ -163,7 +163,7 @@ terminates in a review.
       Resolves the `unlimitedStorage` drop and shrinks the content script to
       its final reviewable size.
 - [ ] Permission drop applied (`unlimitedStorage`; `activeTab` removed 2026-12-17).
-      Manifest is at 2.7 (2.6 was submitted 2026-07-27; the store refuses a
+      Manifest is at 2.8 (2.6 was submitted 2026-07-27; the store refuses a
       repeated version). `dist/tabdeck-v2.6.zip` is the July build: do not
       upload it, run `tools/package.sh` again.
 - [ ] Privacy policy hosted at a public URL; email filled in both docs.

@@ -560,6 +560,42 @@
         return tpl.innerHTML;
     }
 
+    // Some note types are small apps: their own buttons call Anki through
+    // pycmd, and their layout is set by script. None of that runs in this
+    // renderer, so the card looks the same on both sides. Say so once per
+    // note type and offer the renderer that does run it.
+    function showScriptHint(card) {
+        if (!shadowRoot || !card) return;
+        if (!/<script[\s\S]*?\bpycmd\s*\(/i.test(String(card.question || '') + String(card.answer || ''))) return;
+        const name = card.modelName || '';
+        chrome.storage.local.get('scriptHintDismissed').then(({ scriptHintDismissed }) => {
+            const dismissed = Array.isArray(scriptHintDismissed) ? scriptHintDismissed : [];
+            const controls = shadowRoot?.querySelector('.anki-card-controls');
+            if (dismissed.includes(name) || !controls || currentCard !== card
+                || shadowRoot.getElementById('anki-script-hint')) return;
+            const hint = document.createElement('div');
+            hint.id = 'anki-script-hint';
+            hint.className = 'anki-script-hint';
+            const text = document.createElement('span');
+            text.textContent = 'This note type has its own buttons and layout. They only work with Full deck support.';
+            const on = document.createElement('button');
+            on.textContent = 'Turn on';
+            on.addEventListener('click', (e) => {
+                e.stopPropagation();
+                if (ensureAlive()) chrome.storage.local.set({ rendererV2: true });
+            });
+            const close = document.createElement('button');
+            close.textContent = 'Not now';
+            close.addEventListener('click', (e) => {
+                e.stopPropagation();
+                hint.remove();
+                if (ensureAlive()) chrome.storage.local.set({ scriptHintDismissed: [...dismissed, name].slice(-200) });
+            });
+            hint.append(text, on, close);
+            controls.before(hint);
+        }).catch(() => {});
+    }
+
     function createShadowDOM() {
         dlog("CONTENT: createShadowDOM called.");
         // A leftover host (from a previous instance of this script) has a
@@ -1169,6 +1205,21 @@
 
             /* Fixed-height single row. Horizontal scroll when many tags so
                the strip never eats more than ~28px of vertical space. */
+            .anki-script-hint {
+                flex-shrink: 0;
+                display: flex; align-items: center; gap: 8px;
+                padding: 6px 12px;
+                font-size: 12px; line-height: 1.35;
+                color: ${theme.text};
+                background: ${theme.controlsBg};
+                border-top: 1px solid ${theme.controlsBorder};
+            }
+            .anki-script-hint span { flex: 1; opacity: 0.8; }
+            .anki-script-hint button {
+                flex-shrink: 0; padding: 3px 8px; font-size: 12px; cursor: pointer;
+                color: ${theme.text}; background: transparent;
+                border: 1px solid ${theme.controlsBorder}; border-radius: 6px;
+            }
             .anki-tag-strip {
                 flex-shrink: 0;
                 display: flex; gap: 6px;
@@ -1893,6 +1944,7 @@
             }
         }
         attachMediaListeners(); // This function now uses the definitive playback method.
+        showScriptHint(card);
         positionCornerButtons();
         updateQueueStatus(queueSize);
         renderMathInCard();
