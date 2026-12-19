@@ -142,6 +142,13 @@ function setup({ showing = 2, settlePolls = 2, unfocusedReviewer = false, undoSw
     return {
         ...boot, sent, order, reviewer, handlers,
         setUndoTarget: (id) => { undoTarget = id; },
+        // A rating made before the test starts: its revlog row plus the
+        // extension's own record of it (undo acts only on those).
+        rated: (id) => {
+            const at = Date.now();
+            (revlog.get(id) ?? revlog.set(id, []).get(id)).push({ id: at });
+            boot.store.answerLog = [...(boot.store.answerLog || []), { cardId: id, at }];
+        },
         get overlapped() { return overlapped; },
         shownCards: () => sent.filter(s => s.msg.type === 'SHOW_CARD').map(s => s.msg.card.cardId),
     };
@@ -187,6 +194,7 @@ test('undo mid-advance (queue empty) still waits for the undo to land', async ()
     w.store.cardQueue = [];                    // mid-advance
     w.reviewer.showing = 15;                   // Anki already moved on
     w.setUndoTarget(5);
+    w.rated(5);
 
     await undoLastAnswer();
 
@@ -212,6 +220,7 @@ test('a fetch already in flight cannot swallow the post-undo refresh', async () 
     await entered;
 
     w.setUndoTarget(3);
+    w.rated(3);
     const undo = undoLastAnswer();              // must queue, not drop
     releaseMeta();
     await Promise.all([poller, undo]);
@@ -249,4 +258,27 @@ test('an undo that verifiably did not remove the review refunds nothing', async 
     assert.equal(w.order.includes('deckReview'), false, 'no reviewer rebuild');
     assert.equal(w.shownCards().at(-1), 11, 'screen keeps the current card');
     assert.ok(w.store.lastAnswer, 'the answer stays undoable for a later Ctrl+Z');
+});
+
+test('undo with no rating of our own never reaches Anki', async () => {
+    // Anki's undo also rolls back note edits and deletions made in Anki
+    // itself. With nothing rated here, Ctrl+Z on a page must not send one.
+    const w = setup({ showing: 9 });
+    delete w.store.answerLog;
+    delete w.store.lastAnswer;
+    const before = w.order.filter(x => x === 'undo').length;
+    await undoLastAnswer();
+    assert.equal(w.order.filter(x => x === 'undo').length, before, 'guiUndo was sent blind');
+});
+
+test('two ratings can be undone, a third undo is ignored', async () => {
+    const w = setup({ showing: 1 });
+    w.rated(1); w.rated(2);
+    const count = () => w.order.filter(x => x === 'undo').length;
+    const start = count();
+    w.setUndoTarget(2); await undoLastAnswer();
+    w.setUndoTarget(1); await undoLastAnswer();
+    assert.equal(count() - start, 2);
+    await undoLastAnswer();
+    assert.equal(count() - start, 2, 'third undo had nothing of ours left to take back');
 });

@@ -126,6 +126,17 @@
         // deck script that navigates the frame elsewhere is still sandboxed.
         frame.setAttribute('sandbox', 'allow-scripts allow-modals');
         frame.src = `../renderer/card.html#${sandboxNonce}`;
+        // The frame loads once, for card.html. A second load means the card
+        // sent it somewhere else (a <meta refresh>, or script setting
+        // location): any web page would then sit inside this card, above the
+        // rating buttons, looking like part of it. Close it instead. The
+        // buttons stay, so the card can still be rated or suspended.
+        let loads = 0;
+        frame.addEventListener('load', () => {
+            if (++loads < 2 || sandboxFrame !== frame) return;
+            destroySandbox();
+            setStatus('This card tried to open another page, so its content was closed.');
+        });
         cardArea.appendChild(frame);
         sandboxFrame = frame;
         // The renderer signals 'ready'; we answer with the payload (see the
@@ -178,7 +189,7 @@
         if (poke.event === 'init') { tryInit(poke.key); return; }
         if (!shellKey || poke.key !== shellKey) return;
         if (poke.event === 'refresh') refresh();
-        else if (poke.event === 'no-cards') showDone(poke.deck, poke.disconnected === true);
+        else if (poke.event === 'no-cards') showDone(poke.deck, poke.disconnected === true, poke.unsaved === true);
         else if (poke.event === 'anki-waiting') showAnkiWaiting();
         else if (poke.event === 'key') handleKey(poke);
     });
@@ -263,13 +274,14 @@
         }, 5000);
     }
 
-    function showDone(deck, disconnected = false) {
+    function showDone(deck, disconnected = false, unsaved = false) {
         clearInterval(ankiWaitTimer);
         currentCard = null;
         awaitingNext = false;
         destroySandbox();
         controls.hidden = true;
-        setStatus(disconnected ? "Can't reach Anki. Open Anki, then start again."
+        setStatus(unsaved ? "Can't reach Anki. Your last rating wasn't saved."
+            : disconnected ? "Can't reach Anki. Open Anki, then start again."
             : deck ? `"${deck}" is finished for now.` : 'Finished for now.');
     }
 

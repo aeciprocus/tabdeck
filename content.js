@@ -541,7 +541,9 @@
         tpl.content.querySelectorAll('script, iframe, frame, object, embed, meta, base, link')
             .forEach(el => el.remove());
         tpl.content.querySelectorAll('form').forEach(form => {
-            const div = document.createElement('div');
+            // From the template's own (inert) document, so the form's
+            // children never pass through the live page on the way.
+            const div = tpl.content.ownerDocument.createElement('div');
             div.append(...form.childNodes);
             form.replaceWith(div);
         });
@@ -2427,7 +2429,7 @@
         }, 5000);
     }
 
-    function showNoCardsMessage(deck, disconnected = false) {
+    function showNoCardsMessage(deck, disconnected = false, unsaved = false) {
         dlog(`CONTENT: showNoCardsMessage called for deck: ${deck}.`);
         if (oneByOneInstance) {
             oneByOneInstance.dispose();
@@ -2509,7 +2511,9 @@
                 <div class="done-content">
                     ${disconnected
                         ? `<h2>Can't reach Anki</h2>
-                    <p>The session stopped because Anki isn't responding. Open Anki, then start again.</p>`
+                    <p>${unsaved
+                        ? "Your last rating wasn't saved. Open Anki and the card will come back."
+                        : "The session stopped because Anki isn't responding. Open Anki, then start again."}</p>`
                         : `<h2>Deck finished</h2>
                     <p>No more cards are due in <b>${escapeHTML(deck)}</b> for now.</p>`}
                     <button id="close-msg-btn">Close</button>
@@ -3206,7 +3210,7 @@ function handleSpacebarShortcut(e) {
                 break;
             case 'NO_CARDS_FOUND':
                 if (v2Frame) {
-                    v2Poke({ event: 'no-cards', deck: request.deck, disconnected: request.disconnected === true });
+                    v2Poke({ event: 'no-cards', deck: request.deck, disconnected: request.disconnected === true, unsaved: request.unsaved === true });
                     if (v2Mode === 'passive') {
                         clearTimeout(v2DoneTimer);
                         v2DoneTimer = setTimeout(v2Unmount, 6000);
@@ -3271,7 +3275,7 @@ function handleSpacebarShortcut(e) {
         } else if (request.type === 'UPDATE_QUEUE_DISPLAY') {
             updateQueueStatus(request.queueSize);
         } else if (request.type === 'NO_CARDS_FOUND') {
-            showNoCardsMessage(request.deck, request.disconnected === true);
+            showNoCardsMessage(request.deck, request.disconnected === true, request.unsaved === true);
         } else if (request.type === 'ANKI_WAITING') {
             showAnkiWaiting();
         } 

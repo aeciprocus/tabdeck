@@ -52,6 +52,7 @@ const RECENT_ANSWER_WINDOW_MS = 2000;
 // persisted twin of recentAnswer backs the module variable. TTL'd on read: a
 // leftover from yesterday must not drive today's landing verification.
 const LAST_ANSWER_TTL_MS = 6 * 60 * 60 * 1000;
+const ANSWER_LOG_MAX = 20;
 
 // --- Queue Management (Simplified for Mirror Mode) ---
 export async function saveQueue(queue) {
@@ -303,12 +304,31 @@ async function doAnswerCard(ease, expectedCardId) {
         console.warn("SESSION: FINAL FAILURE. Could not answer card. Is Anki minimized or stuck?");
         // Force a refresh so the user isn't stuck looking at a stale card
         await fetchAndShowCard();
+        // With Anki gone that fetch shows nothing, and outside Focus the card
+        // then just sat there or vanished as if the rating had counted. Say
+        // it wasn't saved. (Focus has its own waiting screen.)
+        const [{ ankiState }, s] = await Promise.all([
+            chrome.storage.local.get('ankiState'), getSession(),
+        ]);
+        if (!s.lockdownActive && ankiState && ankiState.state !== 'CONNECTED') {
+            const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+            if (tab?.id) {
+                await sendMessage(tab.id, { type: MSG.NO_CARDS_FOUND, deck: null, disconnected: true, unsaved: true });
+            }
+        }
         return;
     }
 
     console.log("SESSION: Card answered successfully.");
     recentAnswer = { cardId: answeredCardId, at: Date.now() };
-    await chrome.storage.local.set({ lastAnswer: recentAnswer });
+    // answerLog: every rating made here that can still be taken back, newest
+    // last. Undo pops from it and does nothing when it is empty (see
+    // doUndoLastAnswer).
+    const { answerLog = [] } = await chrome.storage.local.get('answerLog');
+    await chrome.storage.local.set({
+        lastAnswer: recentAnswer,
+        answerLog: [...answerLog, recentAnswer].slice(-ANSWER_LOG_MAX),
+    });
 
     // The rated card must never be servable again: empty the queue BEFORE the
     // progress broadcast below. The v2 shell re-pulls GET_CURRENT_CARD on
@@ -364,6 +384,9 @@ async function doAnswerCard(ease, expectedCardId) {
 
             // Lockdown cleared — push the reviews back to AnkiWeb.
             console.log("SESSION: Lockdown finished. Triggering Auto-Sync.");
+            // A sync clears Anki's undo history (checked live): none of the
+            // ratings before it can be taken back any more.
+            await chrome.storage.local.remove('answerLog');
             await syncCollection();
             return;
         } else {
@@ -618,8 +641,8 @@ export async function undoLastAnswer() {
 }
 
 async function doUndoLastAnswer() {
-    const { cardQueue = [], selectedDeck = null, lastAnswer = null } =
-        await chrome.storage.local.get(['cardQueue', 'selectedDeck', 'lastAnswer']);
+    const { cardQueue = [], selectedDeck = null, answerLog = [] } =
+        await chrome.storage.local.get(['cardQueue', 'selectedDeck', 'answerLog']);
     // What is on screen. Mid-advance the queue is deliberately empty (the
     // rated card is unservable), and a null reference used to make the undo
     // poll return instantly — so fall back to the card we just rated, which
@@ -627,9 +650,17 @@ async function doUndoLastAnswer() {
     const beforeId = cardQueue[0]?.cardId ?? null;
     // The card the undo restores: module state when the worker lived through
     // the answer, else the persisted twin (TTL'd).
-    const last = recentAnswer ??
-        ((lastAnswer && Date.now() - lastAnswer.at < LAST_ANSWER_TTL_MS) ? lastAnswer : null);
-    const restoreId = last?.cardId ?? null;
+    const live = answerLog.filter(a => a && Date.now() - a.at < LAST_ANSWER_TTL_MS);
+    const last = live[live.length - 1] ?? null;
+    // Nothing rated here that could be taken back. Anki's undo is not limited
+    // to reviews: sent blind, it would roll back whatever the user last did in
+    // Anki itself (a note edit, a deletion) without them ever seeing it.
+    if (!last) {
+        console.log('SESSION: Undo ignored — no rating from this extension to take back.');
+        if (answerLog.length) await chrome.storage.local.remove('answerLog');
+        return;
+    }
+    const restoreId = last.cardId;
 
     // deckName lets undoViaGui rebuild Anki's reviewer when the collection
     // rolled back but the unfocused window never repainted (see mirror.js —
@@ -637,14 +668,19 @@ async function doUndoLastAnswer() {
     const undone = await undoViaGui(beforeId ?? restoreId, restoreId, {
         deckName: selectedDeck, answeredAtMs: last?.at ?? null,
     });
-    if (!undone) return;
+    if (!undone) {
+        // Anki's undo went to something else (or to nothing): its undo order
+        // no longer matches this log, so none of it can be trusted.
+        await chrome.storage.local.remove('answerLog');
+        return;
+    }
 
     // Undo legitimately brings the just-rated card back — the re-fetch below
-    // must not treat it as stale and sit out the grace poll. The persisted
-    // twin is spent too: a second Ctrl+Z undoes an OLDER answer this state
-    // knows nothing about.
+    // must not treat it as stale and sit out the grace poll. A second Ctrl+Z
+    // takes back the rating before it, while the log still has one.
     recentAnswer = null;
     await chrome.storage.local.remove('lastAnswer');
+    await chrome.storage.local.set({ answerLog: live.slice(0, -1) });
 
     // Undoing "un-answers" a card, so give the quota point back — otherwise
     // the user pays one extra card for every undo.

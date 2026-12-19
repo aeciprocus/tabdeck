@@ -1733,4 +1733,16 @@ document.addEventListener('DOMContentLoaded', () => {
         if (ankiState && !connectionIssue) setConnectionIssue(ankiState);
     });
     AnkiClient.diagnose().then(setConnectionIssue);
+
+    // While the popup is open and says Anki isn't reachable, keep asking: the
+    // usual fix is to start Anki, and the popup should notice on its own (the
+    // deck and note-type pickers refill off the resulting state change). One
+    // short local request every few seconds, only while there is a problem.
+    let recheckBusy = false;
+    setInterval(() => {
+        if (!connectionIssue || recheckBusy || document.hidden) return;
+        recheckBusy = true;
+        AnkiClient.diagnose().then(setConnectionIssue).catch(() => {})
+            .finally(() => { recheckBusy = false; });
+    }, 3000);
 });
